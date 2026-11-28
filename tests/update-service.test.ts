@@ -3,6 +3,7 @@ import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
+import { DatabaseSync } from "node:sqlite"
 
 import { afterEach, describe, expect, test, vi } from "vitest"
 
@@ -94,6 +95,19 @@ describe("update service", () => {
             "packages:\n  upstream:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/abc}\n",
           )
         }
+        if (command === "/usr/local/libexec/codearts2api-update-apply") {
+          const job = JSON.parse(await readFile(join(home, "update-job.json"), "utf8"))
+          const db = new DatabaseSync(join(home, "update-task-lock.sqlite"))
+          try {
+            db.prepare("UPDATE update_task_lock SET token = ?, pid = ? WHERE id = 1 AND token = ?").run(
+              "hook-owner",
+              999999,
+              job.taskToken,
+            )
+          } finally {
+            db.close()
+          }
+        }
         return { stdout: "", stderr: "" }
       },
     })
@@ -115,10 +129,17 @@ describe("update service", () => {
       healthUrl: "http://127.0.0.1:8080/healthz",
     })
     expect(job.stagingPath).not.toBe(appRoot)
+    expect(job.taskToken).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(await readFile(join(job.stagingPath, "pnpm-lock.yaml"), "utf8")).toContain(
       "tarball: https://gh-proxy.com/https://codeload.github.com/a/b/tar.gz/abc",
     )
     expect(calls.at(-1)?.args).toEqual(["/usr/local/libexec/codearts2api-update-apply"])
+    const lock = new DatabaseSync(join(home, "update-task-lock.sqlite"))
+    try {
+      expect(lock.prepare("SELECT token FROM update_task_lock WHERE id = 1").get()).toEqual({ token: "hook-owner" })
+    } finally {
+      lock.close()
+    }
   })
 
   test("detaches hook stdio so service restart cannot terminate the deployment hook", async () => {
@@ -336,15 +357,22 @@ describe("update service", () => {
         sourceUpdateSupported: true,
       }),
     )
-    const lock = join(home, "update-task.lock")
-    await mkdir(lock)
-    await writeFile(join(lock, "owner.json"), JSON.stringify({ pid: 999999, token: "stale" }))
+    const lockFile = join(home, "update-task-lock.sqlite")
+    const lock = new DatabaseSync(lockFile)
+    lock.exec("CREATE TABLE update_task_lock (id INTEGER PRIMARY KEY, pid INTEGER, token TEXT, created_at TEXT)")
+    lock.prepare("INSERT INTO update_task_lock VALUES (1, ?, ?, ?)").run(999999, "stale", new Date().toISOString())
+    lock.close()
     const service = createUpdateService({ appRoot, home, currentVersion: "0.1.16" })
 
     const state = await service.status()
     expect(state.phase).toBe("failed")
     expect(state.error).toContain("上次更新中断")
-    await expect(readFile(join(home, "update-task.lock"), "utf8")).rejects.toThrow()
+    const check = new DatabaseSync(lockFile)
+    try {
+      expect(check.prepare("SELECT pid FROM update_task_lock WHERE id = 1").get()).toBeUndefined()
+    } finally {
+      check.close()
+    }
   })
 
   test("rejects source updates when the runtime has no build inputs", async () => {

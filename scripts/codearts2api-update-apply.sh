@@ -64,6 +64,7 @@ const path = require("node:path")
 const [jobFile, configuredRoot, configuredHome, configuredHealth, service] = process.argv.slice(2)
 const skipRealpath = process.env.CODEARTS2API_SKIP_REALPATH === "1"
 const semver = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const taskTokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const controls = /[\u0000-\u001f\u007f]/
 
 function fail(message) {
@@ -111,6 +112,7 @@ if (!semver.test(job.tag) || !semver.test(job.version)) fail("更新版本格式
 if (job.tag.replace(/^v/, "") !== job.version.replace(/^v/, "")) fail("更新标签与版本不一致")
 if (!semver.test(job.previousVersion)) fail("上一版本格式不正确")
 if (typeof job.stagingPath !== "string" || controls.test(job.stagingPath)) fail("暂存目录不合法")
+if (typeof job.taskToken !== "string" || !taskTokenPattern.test(job.taskToken)) fail("更新任务令牌格式不正确")
 
 const staging = normalize(job.stagingPath)
 const updates = normalize(path.join(home, "updates"))
@@ -129,12 +131,12 @@ const canonicalStaging = canonical(staging)
 if (!inside(canonicalUpdates, canonicalStaging)) fail("暂存目录必须位于 updates 的真实路径下")
 if (home === appRoot) fail("状态目录不能与应用目录相同")
 const stateRelative = inside(appRoot, home) ? path.relative(appRoot, home) : ""
-const fields = [job.tag, job.version, job.previousVersion, staging, appRoot, home, stateRelative, canonicalUpdates]
+const fields = [job.tag, job.version, job.previousVersion, staging, appRoot, home, stateRelative, canonicalUpdates, job.taskToken]
 if (fields.some((value) => typeof value !== "string" || controls.test(value))) fail("更新任务包含非法字符")
 process.stdout.write(`${fields.join("\t")}\n`)
 NODE
 )
-IFS=$'\t' read -r JOB_TAG JOB_VERSION JOB_PREVIOUS STAGING APP_ROOT STATE_HOME STATE_RELATIVE UPDATES_CANONICAL <<< "$VALIDATED_JOB"
+IFS=$'\t' read -r JOB_TAG JOB_VERSION JOB_PREVIOUS STAGING APP_ROOT STATE_HOME STATE_RELATIVE UPDATES_CANONICAL JOB_TOKEN <<< "$VALIDATED_JOB"
 rm -f -- "$JOB_COPY"
 
 HEALTH_ATTEMPTS=${CODEARTS2API_HEALTH_ATTEMPTS:-45}
@@ -346,45 +348,133 @@ SEALED_DEVICE=$(stat -c %d -- "$SEALED_ROOT")
 SEALED=$(mktemp -d "$SEALED_ROOT/build.XXXXXX")
 rmdir -- "$SEALED"
 
-TASK_LOCK_DIR="$STATE_HOME/update-task.lock"
-[[ -d "$TASK_LOCK_DIR" && ! -L "$TASK_LOCK_DIR" ]] || { echo "更新任务锁必须是普通目录且不能是符号链接：$TASK_LOCK_DIR" >&2; exit 1; }
+TASK_LOCK_DB="$STATE_HOME/update-task-lock.sqlite"
+[[ ! -L "$TASK_LOCK_DB" ]] || { echo "更新任务锁不能是符号链接：$TASK_LOCK_DB" >&2; exit 1; }
+[[ ! -e "$TASK_LOCK_DB" || -f "$TASK_LOCK_DB" ]] || { echo "更新任务锁必须是普通文件：$TASK_LOCK_DB" >&2; exit 1; }
 TASK_UID=""
 TASK_GID=""
-if [[ $(id -u) == 0 && ${CODEARTS2API_SKIP_CHOWN:-0} != 1 && -n ${CODEARTS2API_USER:-} ]]; then
+# SQLite 锁由服务用户操作；root 部署互斥由前面的 flock 负责。
+if [[ $(id -u) == 0 ]]; then
+  : "${CODEARTS2API_USER:?root 执行在线更新必须配置 CODEARTS2API_USER}"
   TASK_UID=$(id -u "$CODEARTS2API_USER")
   TASK_GID=$(id -g "${CODEARTS2API_GROUP:-$CODEARTS2API_USER}")
+  TASK_LOCK_RUN=(runuser -u "$CODEARTS2API_USER" -- "$NODE_BIN")
+else
+  TASK_LOCK_RUN=("$NODE_BIN")
 fi
-"$NODE_BIN" - "$TASK_LOCK_DIR" "$$" "$TASK_UID" "$TASK_GID" <<'NODE'
+"${TASK_LOCK_RUN[@]}" - "$TASK_LOCK_DB" "$$" "$JOB_TOKEN" <<'NODE'
+const crypto = require("node:crypto")
 const fs = require("node:fs")
 const path = require("node:path")
-const crypto = require("node:crypto")
+const { DatabaseSync } = require("node:sqlite")
 
-const [directory, pid, uid, gid] = process.argv.slice(2)
-const stat = fs.lstatSync(directory)
-if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("更新任务锁不是普通目录")
-const token = crypto.randomUUID()
-const temporary = path.join(directory, `.owner.${process.pid}.${token}.tmp`)
-let descriptor
+const [file, rawPid, expectedToken] = process.argv.slice(2)
+const pid = Number(rawPid)
+let parentDescriptor
+let lockDescriptor
+let db
 try {
-  descriptor = fs.openSync(temporary, "wx", 0o600)
-  if (uid) {
-    if (!gid) throw new Error("缺少更新任务锁属组")
-    fs.fchownSync(descriptor, Number(uid), Number(gid))
+  let target = file
+  if (process.platform === "linux") {
+    parentDescriptor = fs.openSync(
+      path.dirname(file),
+      fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW,
+    )
+    if (!fs.fstatSync(parentDescriptor).isDirectory()) throw new Error("更新任务锁父目录不是普通目录")
+    target = `/proc/self/fd/${parentDescriptor}/${path.basename(file)}`
   }
-  fs.writeFileSync(descriptor, JSON.stringify({ pid: Number(pid), token, createdAt: new Date().toISOString() }))
-  fs.fsyncSync(descriptor)
-  fs.closeSync(descriptor)
-  descriptor = undefined
-  fs.renameSync(temporary, path.join(directory, "owner.json"))
-} finally {
-  if (descriptor !== undefined) fs.closeSync(descriptor)
+  const initial = fs.lstatSync(target)
+  if (!initial.isFile() || initial.isSymbolicLink()) throw new Error("更新任务锁必须是普通文件且不能是符号链接")
+  lockDescriptor = fs.openSync(
+    target,
+    fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+  )
+  const opened = fs.fstatSync(lockDescriptor)
+  if (!opened.isFile()) throw new Error("更新任务锁必须是普通文件")
+  if (
+    initial.dev !== opened.dev ||
+    initial.ino !== opened.ino ||
+    (initial.ino === 0 && initial.birthtimeMs !== opened.birthtimeMs)
+  ) throw new Error("更新任务锁必须是检查时的同一个普通文件")
+  db = new DatabaseSync(process.platform === "linux" ? `/proc/self/fd/${lockDescriptor}` : target)
+  db.exec("PRAGMA busy_timeout = 5000")
+  db.exec("CREATE TABLE IF NOT EXISTS update_task_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, token TEXT NOT NULL, created_at TEXT NOT NULL)")
+  db.exec("BEGIN IMMEDIATE")
   try {
-    fs.unlinkSync(temporary)
+    const current = db.prepare("SELECT token FROM update_task_lock WHERE id = 1").get()
+    if (!current || current.token !== expectedToken) throw new Error("更新任务锁与更新任务不匹配")
+    const token = crypto.randomUUID()
+    db.prepare("INSERT OR REPLACE INTO update_task_lock (id, pid, token, created_at) VALUES (1, ?, ?, ?)").run(
+      pid,
+      token,
+      new Date().toISOString(),
+    )
+    db.exec("COMMIT")
   } catch (error) {
-    if (error.code !== "ENOENT") throw error
+    try { db.exec("ROLLBACK") } catch {}
+    throw error
   }
+} finally {
+  if (db !== undefined) db.close()
+  if (lockDescriptor !== undefined) fs.closeSync(lockDescriptor)
+  if (parentDescriptor !== undefined) fs.closeSync(parentDescriptor)
 }
 NODE
+if [[ $(id -u) == 0 ]]; then
+  "$NODE_BIN" - "$TASK_LOCK_DB" "$TASK_UID" "$TASK_GID" <<'NODE'
+const fs = require("node:fs")
+const path = require("node:path")
+
+const [file, rawUid, rawGid] = process.argv.slice(2)
+if ((rawUid === "") !== (rawGid === "")) throw new Error("更新任务锁属主参数不完整")
+const uid = rawUid === "" ? null : Number(rawUid)
+const gid = rawGid === "" ? null : Number(rawGid)
+for (const value of [uid, gid]) {
+  if (value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new Error("更新任务锁属主参数不合法")
+}
+let parentDescriptor
+let descriptor
+try {
+  let target = file
+  if (process.platform === "linux") {
+    parentDescriptor = fs.openSync(
+      path.dirname(file),
+      fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW,
+    )
+    if (!fs.fstatSync(parentDescriptor).isDirectory()) throw new Error("更新任务锁父目录不是普通目录")
+    target = `/proc/self/fd/${parentDescriptor}/${path.basename(file)}`
+  }
+  const initial = fs.lstatSync(target)
+  if (!initial.isFile() || initial.isSymbolicLink()) throw new Error("更新任务锁必须是普通文件且不能是符号链接")
+  descriptor = fs.openSync(
+    target,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+  )
+  const stat = fs.fstatSync(descriptor)
+  if (!stat.isFile()) throw new Error("更新任务锁必须是普通文件")
+  if (
+    initial.dev !== stat.dev ||
+    initial.ino !== stat.ino ||
+    (initial.ino === 0 && initial.birthtimeMs !== stat.birthtimeMs)
+  ) throw new Error("更新任务锁必须是检查时的同一个普通文件")
+  const expectedUid = uid ?? (process.getuid?.() === 0 ? 0 : null)
+  const expectedGid = gid ?? (process.getuid?.() === 0 ? 0 : null)
+  if (expectedUid !== null && (stat.uid !== expectedUid || stat.gid !== expectedGid)) {
+    throw new Error("更新任务锁属主与配置不一致")
+  }
+  fs.fchmodSync(descriptor, 0o600)
+  if (process.getuid?.() === 0 && expectedUid !== null) fs.fchownSync(descriptor, expectedUid, expectedGid)
+} finally {
+  if (descriptor !== undefined) fs.closeSync(descriptor)
+  if (parentDescriptor !== undefined) fs.closeSync(parentDescriptor)
+}
+NODE
+else
+  chmod 0600 "$TASK_LOCK_DB"
+  if [[ -n "$TASK_UID" ]]; then
+    chown "$TASK_UID:$TASK_GID" "$TASK_LOCK_DB"
+  fi
+fi
 
 echo "停止 $CODEARTS2API_SERVICE 准备应用 $JOB_TAG" >&2
 systemctl stop "$CODEARTS2API_SERVICE"

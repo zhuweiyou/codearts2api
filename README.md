@@ -132,7 +132,8 @@ sudo install -o root -g root -m 0600 scripts/codearts2api-update.env.example \
 sudoedit /etc/codearts2api-update.env
 ```
 
-按实际部署修改配置中的应用目录、状态目录、服务名、端口、Node 路径与运行用户。不要把账号凭据或密钥
+按实际部署修改配置中的应用目录、状态目录、服务名、端口、Node 路径与运行用户；`CODEARTS2API_USER`
+必填，root Hook 会通过它降权接管任务锁。不要把账号凭据或密钥
 放进这个配置文件。只授权 Hook 本身，不开放任意 root 命令（下面以 `www` 用户为例）：
 
 ```bash

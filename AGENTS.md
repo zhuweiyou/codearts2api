@@ -155,7 +155,8 @@ pnpm run format:check                          # = vp fmt --check .
 
 状态全放在自己的目录（默认 `~/.codearts2api`），**不读写** `~/.dsh`，可以与 DSH 共存。
 在线更新额外使用 `<home>/update-config.json`（代理）、`<home>/update-state.json`（状态）、
-`<home>/update-job.json`（当前任务）与 `<home>/updates/`（暂存构建）；这些文件同样按敏感状态对待。
+`<home>/update-job.json`（当前任务）、`<home>/update-task-lock.sqlite`（跨进程更新锁）与
+`<home>/updates/`（暂存构建）；这些文件同样按敏感状态对待。
 
 ### 在线更新与版本
 

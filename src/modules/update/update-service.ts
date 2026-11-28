@@ -1,9 +1,10 @@
 import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { DatabaseSync } from "node:sqlite"
 
 import { readJson, writeJsonAtomic } from "../../core/fs-store.ts"
 import {
@@ -100,7 +101,7 @@ export function createUpdateService(options: UpdateOptions) {
     sourceUpdateSupported,
   }
 
-  const taskLockDir = join(home, "update-task.lock")
+  const taskLockFile = join(home, "update-task-lock.sqlite")
   const busyPhases: UpdatePhase[] = ["checking", "downloading", "building", "applying"]
 
   function pidAlive(pid: unknown) {
@@ -113,37 +114,81 @@ export function createUpdateService(options: UpdateOptions) {
     }
   }
 
+  async function withTaskLock<T>(operation: (db: DatabaseSync) => T): Promise<T> {
+    await mkdir(home, { recursive: true })
+    const db = new DatabaseSync(taskLockFile)
+    try {
+      db.exec("PRAGMA busy_timeout = 5000")
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS update_task_lock (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, token TEXT NOT NULL, created_at TEXT NOT NULL)",
+      )
+      return operation(db)
+    } finally {
+      db.close()
+      await chmod(taskLockFile, 0o600).catch(() => {})
+    }
+  }
+
+  function rollbackTaskLock(db: DatabaseSync) {
+    try {
+      db.exec("ROLLBACK")
+    } catch {}
+  }
+
   async function taskLockActive() {
-    const lock = await readJson(join(taskLockDir, "owner.json"))
-    if (lock && pidAlive(lock.pid)) return true
-    await rm(taskLockDir, { recursive: true, force: true })
-    return false
+    return withTaskLock((db) => {
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        const lock = db.prepare("SELECT pid FROM update_task_lock WHERE id = 1").get() as { pid: number } | undefined
+        const active = Boolean(lock && pidAlive(lock.pid))
+        if (!active) db.prepare("DELETE FROM update_task_lock WHERE id = 1").run()
+        db.exec("COMMIT")
+        return active
+      } catch (error) {
+        rollbackTaskLock(db)
+        throw error
+      }
+    })
   }
 
   async function acquireTaskLock() {
-    await mkdir(home, { recursive: true })
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const temporary = await mkdtemp(join(home, ".update-task-"))
-      const token = randomUUID()
+    return withTaskLock((db) => {
+      db.exec("BEGIN IMMEDIATE")
+      let token = ""
+      let busy = false
       try {
-        await writeFile(join(temporary, "owner.json"), JSON.stringify({ pid: process.pid, token, createdAt: now() }))
-        await rename(temporary, taskLockDir)
-        return token
+        const lock = db.prepare("SELECT pid FROM update_task_lock WHERE id = 1").get() as { pid: number } | undefined
+        busy = Boolean(lock && pidAlive(lock.pid))
+        if (!busy) {
+          token = randomUUID()
+          db.prepare("INSERT OR REPLACE INTO update_task_lock (id, pid, token, created_at) VALUES (1, ?, ?, ?)").run(
+            process.pid,
+            token,
+            now(),
+          )
+        }
+        db.exec("COMMIT")
       } catch (error) {
-        await rm(temporary, { recursive: true, force: true })
-        const code = (error as NodeJS.ErrnoException).code
-        if (code !== "EEXIST" && code !== "ENOTEMPTY" && code !== "EPERM") throw error
-        if (await taskLockActive()) throw new Error("已有更新任务正在进行")
-        await rm(taskLockDir, { recursive: true, force: true })
+        rollbackTaskLock(db)
+        throw error
       }
-    }
-    throw new Error("已有更新任务正在进行")
+      if (busy) throw new Error("已有更新任务正在进行")
+      return token
+    })
   }
 
   async function releaseTaskLock(token: string) {
     if (!token) return
-    const lock = await readJson(join(taskLockDir, "owner.json"))
-    if (lock?.token === token) await rm(taskLockDir, { recursive: true, force: true })
+    await withTaskLock((db) => {
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        db.prepare("DELETE FROM update_task_lock WHERE id = 1 AND token = ?").run(token)
+        db.exec("COMMIT")
+      } catch (error) {
+        rollbackTaskLock(db)
+        throw error
+      }
+    })
   }
 
   async function recoverInterrupted(ignoreOwnLock = false) {
@@ -300,6 +345,7 @@ export function createUpdateService(options: UpdateOptions) {
         home,
         stagingPath,
         healthUrl,
+        taskToken,
         createdAt: now(),
       }
       await writeJsonAtomic(jobFile, job)

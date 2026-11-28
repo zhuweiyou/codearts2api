@@ -1,20 +1,35 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
+import { DatabaseSync } from "node:sqlite"
 
 import { afterEach, describe, expect, test } from "vitest"
 
 const execFileAsync = promisify(execFile)
 const dirs: string[] = []
 const hook = join(process.cwd(), "scripts/codearts2api-update-apply.sh").replaceAll("\\", "/")
+const serviceTaskToken = "6f9619ff-8b86-4d11-9f70-1f2f0c9a6d51"
 
 function quote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
-async function fixture(options: { homeName?: string } = {}) {
+function seedTaskLock(home: string, pid = 999999) {
+  const db = new DatabaseSync(join(home, "update-task-lock.sqlite"))
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS update_task_lock (id INTEGER PRIMARY KEY, pid INTEGER, token TEXT, created_at TEXT)",
+  )
+  db.prepare("INSERT OR REPLACE INTO update_task_lock VALUES (1, ?, ?, ?)").run(
+    pid,
+    serviceTaskToken,
+    new Date().toISOString(),
+  )
+  db.close()
+}
+
+async function fixture(options: { homeName?: string; lockPid?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), "c2a-hook-"))
   dirs.push(root)
   const appRoot = join(root, "app")
@@ -83,10 +98,10 @@ fi
     home,
     stagingPath: staging,
     healthUrl: "http://127.0.0.1:18080/healthz",
+    taskToken: serviceTaskToken,
   }
   await writeFile(join(home, "update-job.json"), JSON.stringify(job))
-  await mkdir(join(home, "update-task.lock"))
-  await writeFile(join(home, "update-task.lock", "owner.json"), JSON.stringify({ pid: 999999, token: "old-owner" }))
+  seedTaskLock(home, options.lockPid ?? 999999)
   const env = {
     ...process.env,
     CODEARTS2API_UPDATE_CONFIG: config,
@@ -162,29 +177,369 @@ exec /usr/bin/stat "$@"
     await expect(readFile(calls, "utf8")).rejects.toThrow()
   })
 
-  test("claims the task lock before stopping the old service", async () => {
-    const { root, home, env } = await fixture()
+  test("takes over a live service owner with the hook pid before stopping the old service", async () => {
+    const { root, env } = await fixture({ lockPid: process.pid })
     const lockAtStop = join(root, "lock-at-stop")
-    await writeFile(join(home, "update-task.lock", "owner.json"), JSON.stringify({ pid: 999999, token: "old-owner" }))
+    const hookPidAtStop = join(root, "hook-pid-at-stop")
     await writeFile(
       join(root, "bin", "systemctl"),
       `#!/bin/sh
 printf "%s\\n" "$*" >> "$CALL_LOG"
 if [ "$1" = stop ]; then
-  cp -- "$CODEARTS2API_HOME/update-task.lock/owner.json" "$LOCK_AT_STOP"
+  printf "%s\\n" "$PPID" > "$HOOK_PID_AT_STOP"
+  ${quote(process.execPath)} -e 'const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1]);console.log(JSON.stringify(db.prepare("SELECT pid,token,created_at AS createdAt FROM update_task_lock WHERE id=1").get()));db.close()' "$CODEARTS2API_HOME/update-task-lock.sqlite" > "$LOCK_AT_STOP"
 fi
 `,
     )
     const { chmod } = await import("node:fs/promises")
     await chmod(join(root, "bin", "systemctl"), 0o755)
 
-    await execFileAsync("bash", [hook], { env: { ...env, LOCK_AT_STOP: lockAtStop } })
+    await execFileAsync("bash", [hook], {
+      env: { ...env, LOCK_AT_STOP: lockAtStop, HOOK_PID_AT_STOP: hookPidAtStop },
+    })
     const claimed = JSON.parse(await readFile(lockAtStop, "utf8"))
-    expect(claimed.pid).toBeTypeOf("number")
+    expect(claimed.pid).toBe(Number((await readFile(hookPidAtStop, "utf8")).trim()))
     expect(claimed.pid).toBeGreaterThan(0)
-    expect(claimed.pid).not.toBe(999999)
+    expect(claimed.pid).not.toBe(process.pid)
     expect(claimed.token).toBeTypeOf("string")
+    expect(claimed.token).not.toBe(serviceTaskToken)
+    expect(claimed.token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   })
+
+  test("rejects a job token that does not own the current task lock", async () => {
+    const { appRoot, home, calls, env, job } = await fixture()
+    await writeFile(
+      join(home, "update-job.json"),
+      JSON.stringify({ ...job, taskToken: "7f9619ff-8b86-4d11-9f70-1f2f0c9a6d51" }),
+    )
+
+    await expect(execFileAsync("bash", [hook], { env })).rejects.toThrow()
+    expect(await readFile(join(appRoot, "old-version"), "utf8")).toBe("old\n")
+    await expect(readFile(calls, "utf8")).rejects.toThrow()
+    const db = new DatabaseSync(join(home, "update-task-lock.sqlite"))
+    try {
+      expect(db.prepare("SELECT pid, token FROM update_task_lock WHERE id = 1").get()).toEqual({
+        pid: 999999,
+        token: serviceTaskToken,
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  test("rejects a lock file replaced between stat and open during takeover", async () => {
+    const { root, appRoot, home, config, calls, env } = await fixture()
+    const lockFile = join(home, "update-task-lock.sqlite")
+    const backup = join(root, "task-lock.original")
+    const preload = join(root, "replace-lock-during-takeover.cjs")
+    const wrapper = join(root, "bin", "node")
+    await writeFile(
+      preload,
+      `const fs = require("node:fs")
+const path = require("node:path")
+const original = fs.lstatSync
+let replaced = false
+fs.lstatSync = function (target, ...args) {
+  const stat = original.call(this, target, ...args)
+  if (!replaced && path.basename(String(target)) === process.env.RACE_LOCK_NAME) {
+    replaced = true
+    fs.renameSync(process.env.RACE_LOCK, process.env.RACE_BACKUP)
+    fs.writeFileSync(process.env.RACE_LOCK, "replacement\\n")
+  }
+  return stat
+}
+`,
+    )
+    await writeFile(
+      wrapper,
+      `#!/bin/sh
+exec "$REAL_NODE" --require "$CLAIM_PRELOAD" "$@"
+`,
+    )
+    const { chmod } = await import("node:fs/promises")
+    await chmod(wrapper, 0o755)
+    await writeFile(
+      config,
+      (await readFile(config, "utf8")).replace(
+        `CODEARTS2API_NODE_BIN=${quote(process.execPath)}`,
+        `CODEARTS2API_NODE_BIN=${quote(wrapper)}`,
+      ),
+    )
+
+    await expect(
+      execFileAsync("bash", [hook], {
+        env: {
+          ...env,
+          REAL_NODE: process.execPath.replaceAll("\\", "/"),
+          CLAIM_PRELOAD: preload,
+          RACE_LOCK: lockFile,
+          RACE_BACKUP: backup,
+          RACE_LOCK_NAME: "update-task-lock.sqlite",
+        },
+      }),
+    ).rejects.toThrow(/普通文件/)
+    expect(await readFile(backup, "utf8")).toBeTypeOf("string")
+    expect(await readFile(lockFile, "utf8")).toBe("replacement\n")
+    expect(await readFile(join(appRoot, "old-version"), "utf8")).toBe("old\n")
+    await expect(readFile(calls, "utf8")).rejects.toThrow()
+  })
+
+  test("does not dereference a lock symlink in the root-only task lock hardening step", async () => {
+    const { root } = await fixture()
+    const script = await readFile(hook, "utf8")
+    const helper = script.match(
+      /"\$NODE_BIN" - "\$TASK_LOCK_DB" "\$TASK_UID" "\$TASK_GID" <<'NODE'\n([\s\S]*?)\nNODE\n/,
+    )
+    expect(helper).not.toBeNull()
+    const helperFile = join(root, "secure-task-lock.cjs")
+    await writeFile(helperFile, helper![1])
+    const lockFile = join(root, "task-lock.sqlite")
+    const sentinel = join(root, "lock-sentinel")
+    await writeFile(lockFile, "lock\n")
+    await writeFile(sentinel, "unchanged\n")
+    await rm(lockFile)
+    await symlink(sentinel, lockFile)
+
+    await expect(execFileAsync(process.execPath, [helperFile, lockFile, "0", "0"])).rejects.toThrow()
+    expect(await readFile(sentinel, "utf8")).toBe("unchanged\n")
+
+    await rm(lockFile)
+    await writeFile(lockFile, "lock\n")
+    const uid = process.getuid?.() ?? 0
+    const gid = process.getgid?.() ?? 0
+    await execFileAsync(process.execPath, [helperFile, lockFile, String(uid), String(gid)])
+    if (process.platform !== "win32") expect((await stat(lockFile)).mode & 0o777).toBe(0o600)
+    await expect(
+      execFileAsync(process.execPath, [helperFile, lockFile, String(uid + 1), String(gid)]),
+    ).rejects.toThrow()
+  })
+
+  test("rejects a regular lock file replaced between stat and open", async () => {
+    const { root } = await fixture()
+    const script = await readFile(hook, "utf8")
+    const helper = script.match(
+      /"\$NODE_BIN" - "\$TASK_LOCK_DB" "\$TASK_UID" "\$TASK_GID" <<'NODE'\n([\s\S]*?)\nNODE\n/,
+    )
+    expect(helper).not.toBeNull()
+    const helperFile = join(root, "secure-task-lock.cjs")
+    const lockFile = join(root, "task-lock.sqlite")
+    const backup = join(root, "task-lock.original")
+    const preload = join(root, "replace-lock.cjs")
+    const raceMarker = join(root, "race-loaded")
+    await writeFile(helperFile, helper![1])
+    await writeFile(lockFile, "original\n")
+    await writeFile(
+      preload,
+      `const fs = require("node:fs")
+const path = require("node:path")
+fs.writeFileSync(process.env.RACE_MARKER, "loaded\\n")
+const original = fs.lstatSync
+let replaced = false
+fs.lstatSync = function (target, ...args) {
+  const stat = original.call(this, target, ...args)
+  if (!replaced && path.basename(String(target)) === process.env.RACE_LOCK_NAME) {
+    replaced = true
+    fs.renameSync(process.env.RACE_LOCK, process.env.RACE_BACKUP)
+    fs.writeFileSync(process.env.RACE_LOCK, "replacement\\n")
+  }
+  return stat
+}
+`,
+    )
+    const uid = process.getuid?.() ?? 0
+    const gid = process.getgid?.() ?? 0
+
+    const outcome = await execFileAsync(
+      process.execPath,
+      ["--require", preload, helperFile, lockFile, String(uid), String(gid)],
+      {
+        env: {
+          ...process.env,
+          RACE_MARKER: raceMarker,
+          RACE_LOCK: lockFile,
+          RACE_BACKUP: backup,
+          RACE_LOCK_NAME: "task-lock.sqlite",
+        },
+      },
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(await readFile(raceMarker, "utf8")).toBe("loaded\n")
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toMatch(/普通文件/)
+    expect(await readFile(backup, "utf8")).toBe("original\n")
+    expect(await readFile(lockFile, "utf8")).toBe("replacement\n")
+  })
+
+  test.runIf(process.platform !== "win32")("does not block when a FIFO replaces the lock before open", async () => {
+    const { root } = await fixture()
+    const script = await readFile(hook, "utf8")
+    const helper = script.match(
+      /"\$NODE_BIN" - "\$TASK_LOCK_DB" "\$TASK_UID" "\$TASK_GID" <<'NODE'\n([\s\S]*?)\nNODE\n/,
+    )
+    expect(helper).not.toBeNull()
+    const helperFile = join(root, "secure-task-lock.cjs")
+    const lockFile = join(root, "task-lock.sqlite")
+    const backup = join(root, "task-lock.original")
+    const preload = join(root, "replace-lock-with-fifo.cjs")
+    await writeFile(helperFile, helper![1])
+    await writeFile(lockFile, "original\n")
+    await writeFile(
+      preload,
+      `const fs = require("node:fs")
+const path = require("node:path")
+const { execFileSync } = require("node:child_process")
+const original = fs.lstatSync
+let replaced = false
+fs.lstatSync = function (target, ...args) {
+  const stat = original.call(this, target, ...args)
+  if (!replaced && path.basename(String(target)) === process.env.RACE_LOCK_NAME) {
+    replaced = true
+    fs.renameSync(process.env.RACE_LOCK, process.env.RACE_BACKUP)
+    execFileSync("mkfifo", [process.env.RACE_LOCK])
+  }
+  return stat
+}
+`,
+    )
+    const uid = process.getuid?.() ?? 0
+    const gid = process.getgid?.() ?? 0
+
+    await expect(
+      execFileAsync(process.execPath, ["--require", preload, helperFile, lockFile, String(uid), String(gid)], {
+        env: {
+          ...process.env,
+          RACE_LOCK: lockFile,
+          RACE_BACKUP: backup,
+          RACE_LOCK_NAME: "task-lock.sqlite",
+        },
+        timeout: 3000,
+      }),
+    ).rejects.toThrow(/普通文件/)
+    expect(await readFile(backup, "utf8")).toBe("original\n")
+  })
+
+  test.runIf(process.platform === "linux" && process.getuid?.() === 0)(
+    "claims the task lock through runuser in the root-only lock branch",
+    async () => {
+      const { root, home } = await fixture()
+      const script = await readFile(hook, "utf8")
+      const start = script.indexOf('TASK_UID=""')
+      const end = script.indexOf('if [[ $(id -u) == 0 ]]; then\n  "$NODE_BIN" - "$TASK_LOCK_DB"', start)
+      expect(start).toBeGreaterThanOrEqual(0)
+      expect(end).toBeGreaterThan(start)
+      const claimFile = join(root, "claim-task-lock.sh")
+      const runuserLog = join(root, "runuser.log")
+      const pidFile = join(root, "claim.pid")
+      await writeFile(
+        join(root, "bin", "runuser"),
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNUSER_LOG"\nif [ "$1" = "-u" ]; then shift 2; fi\nexec "$@"\n',
+      )
+      const { chmod } = await import("node:fs/promises")
+      await chmod(join(root, "bin", "runuser"), 0o755)
+      await writeFile(
+        claimFile,
+        [
+          "#!/bin/bash",
+          "set -euo pipefail",
+          `STATE_HOME=${quote(home)}`,
+          `TASK_LOCK_DB=${quote(join(home, "update-task-lock.sqlite"))}`,
+          `NODE_BIN=${quote(process.execPath)}`,
+          `JOB_TOKEN=${quote(serviceTaskToken)}`,
+          "CODEARTS2API_SKIP_CHOWN=0",
+          "CODEARTS2API_USER=root",
+          "CODEARTS2API_GROUP=root",
+          `RUNUSER_LOG=${quote(runuserLog)}`,
+          script.slice(start, end),
+          `printf '%s\\n' "$$" > ${quote(pidFile)}`,
+          "",
+        ].join("\n"),
+      )
+
+      await execFileAsync("bash", [claimFile], {
+        env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, RUNUSER_LOG: runuserLog },
+      })
+      const db = new DatabaseSync(join(home, "update-task-lock.sqlite"))
+      let claimed: { pid: number; token: string } | undefined
+      try {
+        claimed = db.prepare("SELECT pid, token FROM update_task_lock WHERE id = 1").get() as
+          | { pid: number; token: string }
+          | undefined
+      } finally {
+        db.close()
+      }
+      expect(claimed?.pid).toBe(Number((await readFile(pidFile, "utf8")).trim()))
+      expect(claimed?.token).toBeTypeOf("string")
+      expect(await readFile(runuserLog, "utf8")).toContain("-u root -- ")
+    },
+  )
+
+  test.runIf(process.platform === "linux" && process.getuid?.() === 0)(
+    "requires an explicit service user before root claims the task lock",
+    async () => {
+      const { root, home } = await fixture()
+      const script = await readFile(hook, "utf8")
+      const start = script.indexOf('TASK_UID=""')
+      const end = script.indexOf('if [[ $(id -u) == 0 ]]; then\n  "$NODE_BIN" - "$TASK_LOCK_DB"', start)
+      expect(start).toBeGreaterThanOrEqual(0)
+      expect(end).toBeGreaterThan(start)
+      const claimFile = join(root, "claim-task-lock-without-user.sh")
+      await writeFile(
+        claimFile,
+        [
+          "#!/bin/bash",
+          "set -euo pipefail",
+          `STATE_HOME=${quote(home)}`,
+          `TASK_LOCK_DB=${quote(join(home, "update-task-lock.sqlite"))}`,
+          `NODE_BIN=${quote(process.execPath)}`,
+          `JOB_TOKEN=${quote(serviceTaskToken)}`,
+          "CODEARTS2API_SKIP_CHOWN=0",
+          script.slice(start, end),
+          "",
+        ].join("\n"),
+      )
+
+      await expect(execFileAsync("bash", [claimFile])).rejects.toThrow(/CODEARTS2API_USER/)
+    },
+  )
+
+  test.runIf(process.platform === "linux" && process.getuid?.() === 0)(
+    "hardens the task lock through the root-only shell branch",
+    async () => {
+      const { root } = await fixture()
+      const script = await readFile(hook, "utf8")
+      const start = script.indexOf('if [[ $(id -u) == 0 ]]; then\n  "$NODE_BIN" - "$TASK_LOCK_DB"')
+      const end = script.indexOf("\nfi\n", start)
+      expect(start).toBeGreaterThanOrEqual(0)
+      expect(end).toBeGreaterThan(start)
+      const branchFile = join(root, "harden-task-lock.sh")
+      const lockFile = join(root, "task-lock.sqlite")
+      const sentinel = join(root, "lock-sentinel")
+      await writeFile(lockFile, "lock\n")
+      await writeFile(sentinel, "unchanged\n")
+      await writeFile(
+        branchFile,
+        [
+          "#!/bin/bash",
+          "set -euo pipefail",
+          `NODE_BIN=${quote(process.execPath)}`,
+          `TASK_LOCK_DB=${quote(lockFile)}`,
+          "TASK_UID=0",
+          "TASK_GID=0",
+          script.slice(start, end + 4),
+          "",
+        ].join("\n"),
+      )
+
+      await execFileAsync("bash", [branchFile])
+      expect((await stat(lockFile)).mode & 0o777).toBe(0o600)
+      await rm(lockFile)
+      await symlink(sentinel, lockFile)
+      await expect(execFileAsync("bash", [branchFile])).rejects.toThrow()
+      expect(await readFile(sentinel, "utf8")).toBe("unchanged\n")
+    },
+  )
 
   test("switches the built release, preserves data and records success", async () => {
     const { appRoot, home, staging, calls, env } = await fixture()
