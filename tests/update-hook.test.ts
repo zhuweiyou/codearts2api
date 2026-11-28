@@ -427,6 +427,35 @@ exec /usr/bin/mv "$@"
     expect(stateCalls.every((call) => call.startsWith("-h www:www "))).toBe(true)
   })
 
+  test("clears immutable attributes before removing the old backup", async () => {
+    const { root, appRoot, env } = await fixture()
+    const chattrMarker = join(root, "chattr-called")
+    await writeFile(
+      join(root, "bin", "chattr"),
+      `#!/bin/sh
+printf "%s\\n" "$*" > "$CHATTR_MARKER"
+`,
+    )
+    await writeFile(
+      join(root, "bin", "rm"),
+      `#!/bin/sh
+case "$*" in
+  *".app.update-backup-"*) [ -f "$CHATTR_MARKER" ] || { echo "immutable cleanup failed" >&2; exit 1; } ;;
+esac
+exec /usr/bin/rm "$@"
+`,
+    )
+    const { chmod } = await import("node:fs/promises")
+    await chmod(join(root, "bin", "chattr"), 0o755)
+    await chmod(join(root, "bin", "rm"), 0o755)
+
+    await execFileAsync("bash", [hook], { env: { ...env, CHATTR_MARKER: chattrMarker } })
+
+    expect(await readFile(join(appRoot, "new-version"), "utf8")).toBe("new\n")
+    expect(await readFile(chattrMarker, "utf8")).toContain("-R -ia")
+    expect((await readdir(root)).some((name) => name.startsWith(".app.update-backup-"))).toBe(false)
+  })
+
   test("keeps the healthy release when old-backup cleanup fails", async () => {
     const { root, appRoot, home, env } = await fixture()
     await writeFile(

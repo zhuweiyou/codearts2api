@@ -449,6 +449,9 @@ if ! wait_healthy; then
 fi
 
 write_state success "$JOB_VERSION" 0 ""
+if command -v chattr >/dev/null 2>&1; then
+  chattr -R -ia -- "$BACKUP" 2>/dev/null || true
+fi
 if ! rm -rf -- "$BACKUP"; then
   echo "更新已完成，但清理旧版本备份失败：$BACKUP" >&2
 else
