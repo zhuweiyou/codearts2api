@@ -82,6 +82,7 @@ web/                       # 前端（Vite root，源码根）
     overview/   index.tsx · sections.tsx · Card/Cards/Section/ProviderHead.tsx · format.ts · Overview.module.less
     callers/    index.tsx · Section · GroupsTab/KeysTab/UsageTab/RecordsTab · DaysDropdown/FormModal/SecretModal · Callers.module.less
     channels/   index.tsx · ModelsPanel · ModelsPanelHost · ModelsPanel.module.less
+    update/     index.tsx · index.module.less（版本、Release 日志、代理与在线更新）
 
 src/                       # 后端（Node / Express，TypeScript，按职责分层）
   index.ts                 进程入口：配置 → 装配 → 监听 → 信号退出
@@ -98,12 +99,13 @@ src/                       # 后端（Node / Express，TypeScript，按职责分
     models/                models.service · models.controller
     oauth-relay/           oauth-relay.service · oauth-relay.controller
     gateway/               gateway.service · gateway.controller · gateway-key.service
+    update/                update-source · update-service · update.controller（版本检查、代理、构建与 Hook）
     frontend/              frontend.controller
 
 tests/                     # 行为/UI 测试（Vitest，*.test.{ts,tsx}；组件用 jsdom）
 vite.config.ts             # vp 配置：root=web、全局 fmt/lint/test/build、alias（路由为显式 routes.tsx）
 tsconfig.json
-scripts/                   升级上游等脚本
+scripts/                   版本标记、在线更新 Hook、升级上游等脚本
 Dockerfile  README.md  AGENTS.md
 ```
 
@@ -144,11 +146,37 @@ pnpm run format:check                          # = vp fmt --check .
 | `DSH_OPENAI_GATEWAY_PORT`    | `8326`            | 插件网关端口（只绑 `127.0.0.1`，见下）                                            |
 | `DSH_OPENAI_GATEWAY_ENABLED` | `1`               | 置 `0/false/off/no` 则**强制停用**网关（面板开关会显示被 env 阻止，且无法再打开） |
 | `DSH_OPENAI_GATEWAY_API_KEY` | 自动生成          | 网关 Bearer Key，优先于文件                                                       |
+| `CODEARTS2API_VERSION`       | Git tag / 包版本   | 构建期版本覆盖；Docker/CI 用 build arg 注入，运行期不参与更新检查               |
+| `CODEARTS2API_UPDATE_HOOK`   | 系统 Hook 路径     | 在线更新切换程序；设为空字符串时只构建、不自动切换                             |
+| `CODEARTS2API_UPDATE_SUDO`   | **开**            | 置 `0` 则直接以当前用户执行 Hook（仅限已以 root 运行）                           |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录
 
 状态全放在自己的目录（默认 `~/.codearts2api`），**不读写** `~/.dsh`，可以与 DSH 共存。
+在线更新额外使用 `<home>/update-config.json`（代理）、`<home>/update-state.json`（状态）、
+`<home>/update-job.json`（当前任务）与 `<home>/updates/`（暂存构建）；这些文件同样按敏感状态对待。
+
+### 在线更新与版本
+
+`web/pages/update` 与 `src/modules/update` 实现「检查 Release → 查看日志 → 代理下载 →
+隔离构建 → Hook 切换 → 健康检查 / 回滚」。默认代理是 `https://gh-proxy.com/`，同时作用于
+GitHub API、仓库克隆和上游 Git 依赖；只接受稳定版 Release。页面在工作阶段每 2 秒轮询状态，
+重启导致请求断开后也能显示最终结果。
+
+版本在构建时由 `scripts/version.mjs` 写入被忽略的 `src/generated/version.ts`，优先级为
+`CODEARTS2API_VERSION` > Git tag > `package.json`。Docker 提供同名 `ARG`，发布工作流把
+`docker/metadata-action` 的版本传入构建；运行镜像缺少源码构建输入时只允许检查更新。
+
+源码部署的一键切换 Hook 是 `scripts/codearts2api-update-apply.sh`，根配置示例为
+`scripts/codearts2api-update.env.example`。安装与最小 sudoers 规则见
+[`README.md`](README.md#启用一键更新与重启)。Hook 的安全边界：
+
+- 根配置固定 `appRoot`、`home`、服务名和本机健康检查地址，用户可写的 job 必须逐项匹配；
+- 暂存目录必须位于 `<home>/updates`，构建产物与顶层符号链接会被校验；
+- 先进入独立 systemd scope，再停止服务；`<appRoot>/data` 随新目录保留；
+- 新目录健康检查失败时恢复备份目录与数据，并再次重启旧版本；
+- sudoers **只能授权 Hook 文件本身**，不能授权 `systemctl`、`bash` 或通配 root 命令。
 
 ### 从 DSH 或旧版本迁移账号
 
@@ -448,12 +476,14 @@ pnpm start
 备份往返、网关启停（含端口真实释放）、模型 / 供应商开关、`/v1/*` 反代（含鉴权不被绕过、
 网关不可达时的错误信封）、SSE 流式、状态目录隔离（不污染 `~/.dsh`）、凭据可读性、
 关闭后无残留文件监听、**图片输入**（附件服务装配、落盘往返与内容寻址、mime 硬校验、
-外部链接被拒、坏图报可读错）。
+外部链接被拒、坏图报可读错）、**在线更新**（版本优先级、代理 URL、稳定版比较、隔离构建、并发拒绝、
+管理 API 鉴权、运行时镜像降级）、部署 Hook（job 越权拒绝、数据保留、成功切换、健康检查失败回滚）。
 **前端 UI（jsdom + @testing-library）**：OAuth 中继改写（window.open / anchor href / `.dim-jh-loginLink` 文本 /
 addedNode / characterData / 端口越界 / 幂等）、「回调修复」交互（loopback 提交、relay→loopback 还原、
 越界端口禁用、Esc 关闭、busy 时 Esc 不关）、日期下拉外部点击关闭、「查询」不吞点击、FormModal（Esc / 遮罩 / 首焦）、
 SecretModal（Esc 不关且 onClose 不被调用）、主题与自动刷新**存储 key 迁移**（c2→c2a）；以及 callers/overview 格式化纯逻辑测试；
-`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
+`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。更新页覆盖版本入口、Release 日志、代理保存、确认更新、
+运行镜像禁用与更新阶段轮询。
 
 ### 设计决策：外部图片 URL 为什么被拒
 

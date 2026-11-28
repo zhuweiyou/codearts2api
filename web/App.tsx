@@ -11,15 +11,17 @@ import { routes } from "./routes"
 import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
 import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
+import { VersionBadge } from "./components/VersionBadge"
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
 
-type ViewId = "overview" | "channels" | "callers"
+type ViewId = "overview" | "channels" | "callers" | "update"
 
 const NAV: { id: ViewId; label: string; title: string }[] = [
   { id: "overview", label: "总览", title: "网关状态、今日用量、趋势、渠道余额、积分收支、模型分布、自动签到" },
   { id: "channels", label: "渠道管理", title: "各渠道账号、聚合路由、网关、备份与恢复" },
   { id: "callers", label: "调用方", title: "分组白名单、分发 Key、按 Key / 模型的用量与调用记录" },
+  { id: "update", label: "版本与更新", title: "当前版本、最新 Release、更新日志与在线更新" },
 ]
 
 export default function App() {
@@ -46,7 +48,7 @@ export default function App() {
   const themeWrapRef = useRef<HTMLSpanElement | null>(null)
 
   const seg = location.pathname.replace(/^\//, "").split("/")[0]
-  const view: ViewId = seg === "channels" || seg === "callers" ? (seg as ViewId) : "overview"
+  const view: ViewId = seg === "channels" || seg === "callers" || seg === "update" ? (seg as ViewId) : "overview"
 
   useEffect(() => {
     document.documentElement.setAttribute("data-c2a-view", view)
@@ -101,6 +103,7 @@ export default function App() {
             ))}
           </nav>
           <div className="c2a-actions" id="c2a-actions">
+            <VersionBadge />
             <OAuthRelayFix />
             <span ref={themeWrapRef} className="c2a-inline-flex">
               <button

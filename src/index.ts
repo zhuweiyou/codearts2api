@@ -18,10 +18,15 @@
  * 故 SIGINT/SIGTERM 都必须走 `host.close()`。
  */
 
+import { fileURLToPath } from "node:url"
+import { dirname } from "node:path"
+
 import { createHost } from "./host/host.ts"
 import { createHttpServer } from "./server.ts"
 import { createCallerGate } from "./modules/caller-gate/caller-gate.service.ts"
+import { createUpdateService } from "./modules/update/update-service.ts"
 import { createUpstreamKeyReader } from "./modules/gateway/gateway-key.service.ts"
+import { APP_VERSION } from "./generated/version.ts"
 import { resolvePort, resolveHost, resolveProxyGateway, resolveAdminAuth } from "./config/env.ts"
 
 const host = await createHost()
@@ -41,8 +46,20 @@ const callerGate = createCallerGate({
 })
 // <<< caller-gate
 const adminAuth = resolveAdminAuth()
+const appRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const updateService = createUpdateService({
+  appRoot,
+  home: host.home,
+  currentVersion: APP_VERSION,
+  hookPath:
+    process.env.CODEARTS2API_UPDATE_HOOK === undefined
+      ? "/usr/local/libexec/codearts2api-update-apply"
+      : process.env.CODEARTS2API_UPDATE_HOOK,
+  sudo: process.env.CODEARTS2API_UPDATE_SUDO !== "0",
+  healthUrl: `http://127.0.0.1:${port}/healthz`,
+})
 
-const server = await createHttpServer(host, { logger: console, proxyGateway, adminAuth, callerGate })
+const server = await createHttpServer(host, { logger: console, proxyGateway, adminAuth, callerGate, updateService })
 await new Promise((resolve, reject) => {
   server.once("error", reject)
   server.once("listening", resolve)
@@ -51,6 +68,7 @@ await new Promise((resolve, reject) => {
 
 const shown = bind === "0.0.0.0" ? "127.0.0.1" : bind
 console.log(`[codearts2api] 管理界面 http://${shown}:${port}/admin`)
+console.log(`[codearts2api] version: ${APP_VERSION}`)
 console.log(`[codearts2api] state home: ${host.home}`)
 console.log(`[codearts2api] 已注册路由: ${[...host.routes.keys()].join(", ") || "（无）"}`)
 if (proxyGateway) console.log(`[codearts2api] /v1/* 已反代到本机插件网关（PROXY_GATEWAY=0 可关闭）`)

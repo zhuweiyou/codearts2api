@@ -95,16 +95,60 @@ pnpm start       # 运行后端编译产物 dist-server/index.js
 
 ### 管理界面
 
-`/admin`（登录后）顶栏是三个一级页面：
+`/admin`（登录后）顶栏是四个一级页面：
 
 - **总览**（默认首页）：网关状态、今日用量、近 14 日趋势、渠道账号与余额、积分收支、
   模型分布、自动签到；
 - **渠道管理**：上游 Jet Hub 设置页原样复用 —— 左侧为各渠道，页头「网关」按钮可查看
   对外地址、复制 API Key 与模型清单；
-- **调用方**：多把 Key 与分组授权（见下）。
+- **调用方**：多把 Key 与分组授权（见下）；
+- **版本与更新**：当前版本、最新 Release、更新日志、更新代理与源码在线更新。
 
-顶栏右侧还有 **「回调修复」**（远程部署时第三方登录跳回 `127.0.0.1` 打不开，可让服务器
-本机重放）与**主题切换**（跟随系统 / 浅色 / 深色）。
+顶栏右侧显示当前版本号，并在发现新版本时显示提示点。另有 **「回调修复」**（远程部署时第三方登录跳回
+`127.0.0.1` 打不开，可让服务器本机重放）与**主题切换**（跟随系统 / 浅色 / 深色）。
+
+### 版本与在线更新
+
+打开 `/admin/update`（或点击顶栏版本号）可检查 GitHub 最新稳定版 Release、查看发布说明并应用更新。
+默认通过 `https://gh-proxy.com/` 访问 GitHub API 与 Git 仓库，可在页面里改成其它 HTTP(S) 代理；
+Git 依赖也会走同一代理。更新只下载**已发布的稳定版**，不会自动安装 beta 或草稿。
+
+- **源码部署**：在独立目录下载、安装依赖并构建，不覆盖正在运行的目录。
+- **Docker / 运行时镜像**：仍可检查版本和查看日志，但在线更新按钮禁用；请拉取新镜像后重建容器。
+- **版本来源**：构建时优先使用 `CODEARTS2API_VERSION`，其次使用 Git tag，最后回退到 `package.json`。
+  CI 发布版本镜像时会把 tag 注入构建；本地构建镜像可传
+  `--build-arg CODEARTS2API_VERSION=v0.1.17`。
+
+#### 启用一键更新与重启
+
+一键切换需要 root 部署 Hook。先把 systemd 服务的 `ExecStart` 指向新版本的
+`dist-server/index.js`（旧部署可能还在直接运行 `src/index.ts` 或 `src/index.js`），然后在仓库根目录执行：
+
+```bash
+sudo install -o root -g root -m 0755 scripts/codearts2api-update-apply.sh \
+  /usr/local/libexec/codearts2api-update-apply
+sudo install -o root -g root -m 0600 scripts/codearts2api-update.env.example \
+  /etc/codearts2api-update.env
+sudoedit /etc/codearts2api-update.env
+```
+
+按实际部署修改配置中的应用目录、状态目录、服务名、端口、Node 路径与运行用户。不要把账号凭据或密钥
+放进这个配置文件。只授权 Hook 本身，不开放任意 root 命令（下面以 `www` 用户为例）：
+
+```bash
+echo 'www ALL=(root) NOPASSWD: /usr/local/libexec/codearts2api-update-apply' \
+  | sudo tee /etc/sudoers.d/codearts2api-update
+sudo chmod 0440 /etc/sudoers.d/codearts2api-update
+sudo visudo -cf /etc/sudoers.d/codearts2api-update
+```
+
+Hook 会先进入独立 systemd scope，避免停止业务服务时把自己一起终止；随后停止服务、保留
+`<appRoot>/data`、切换已构建目录、重启并轮询本机 `/healthz`。健康检查失败会自动恢复旧目录与数据并再次
+重启。更新状态写入 `<home>/update-state.json`，当前任务写入 `<home>/update-job.json`，暂存版本位于
+`<home>/updates/`。
+
+未安装 Hook 时，可把 `CODEARTS2API_UPDATE_HOOK` 设为空字符串，更新只构建并停在“等待手动切换”，不会
+尝试 `sudo`。Hook 默认通过 `sudo -n` 调用；已以 root 运行时可设 `CODEARTS2API_UPDATE_SUDO=0`。
 
 ### 多把调用方 Key（分组授权）
 
@@ -126,7 +170,8 @@ pnpm start       # 运行后端编译产物 dist-server/index.js
 | `GET /admin`                                                        | 管理界面（登录页 → 默认「总览」；渠道页复用上游 Jet Hub） |
 | `POST /api/jet-hub`                                                 | Jet Hub 管理 RPC（上游实现原样透传，需管理密钥） |
 | `GET /v1/models`、`POST /v1/chat/completions`、`POST /v1/responses` | OpenAI 兼容接口（上游网关，需网关 Key）          |
-| `GET /healthz`                                                      | 健康检查（不含密钥，可给监控用）                 |
+| `GET /admin/update/api`、`POST /admin/update/api/check`、`POST /admin/update/api/apply`、`PUT /admin/update/api/proxy` | 版本与在线更新（需管理会话） |
+| `GET /healthz`                                                      | 健康检查（含版本号，不含密钥，可给监控用） |
 
 ### 鉴权
 

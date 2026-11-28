@@ -1,0 +1,417 @@
+import { execFile } from "node:child_process"
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { afterEach, describe, expect, test, vi } from "vitest"
+
+import { createUpdateService } from "../src/modules/update/update-service.ts"
+
+const execFileAsync = promisify(execFile)
+const dirs: string[] = []
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "c2a-update-"))
+  dirs.push(root)
+  const appRoot = join(root, "app")
+  const home = join(root, "home")
+  await mkdir(appRoot)
+  await mkdir(home)
+  await mkdir(join(appRoot, "web"))
+  await mkdir(join(appRoot, "scripts"))
+  await writeFile(join(appRoot, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  await writeFile(join(appRoot, "web/index.html"), "<html></html>\n")
+  await writeFile(join(appRoot, "scripts/version.mjs"), "export {}\n")
+  return { root, appRoot, home }
+}
+
+function release(tag = "v0.1.17") {
+  return {
+    tag_name: tag,
+    name: tag,
+    body: "- feat: online update",
+    html_url: `https://github.com/zhuweiyou/codearts2api/releases/tag/${tag}`,
+    published_at: "2026-11-28T00:00:00Z",
+    draft: false,
+    prerelease: false,
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+describe("update service", () => {
+  test("checks the latest release through the configured proxy", async () => {
+    const { appRoot, home } = await fixture()
+    const requested: string[] = []
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async (input) => {
+        requested.push(String(input))
+        return new Response(JSON.stringify(release()), { status: 200 })
+      },
+    })
+
+    const state = await service.check()
+    expect(requested).toEqual([
+      "https://gh-proxy.com/https://api.github.com/repos/zhuweiyou/codearts2api/releases/latest",
+    ])
+    expect(state.latest?.version).toBe("0.1.17")
+    expect(state.updateAvailable).toBe(true)
+  })
+
+  test("persists a validated proxy setting", async () => {
+    const { appRoot, home } = await fixture()
+    const service = createUpdateService({ appRoot, home, currentVersion: "0.1.16" })
+
+    await service.saveProxy(" https://proxy.example.com/ ")
+    expect((await service.status()).proxy).toBe("https://proxy.example.com")
+    expect(JSON.parse(await readFile(join(home, "update-config.json"), "utf8")).proxy).toBe("https://proxy.example.com")
+    await expect(service.saveProxy("file:///tmp/proxy")).rejects.toThrow("代理")
+  })
+
+  test("stages a release and writes a hook job without touching the running directory", async () => {
+    const { appRoot, home } = await fixture()
+    const calls: { command: string; args: string[] }[] = []
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      hookPath: "/usr/local/libexec/codearts2api-update-apply",
+      sudo: false,
+      now: () => "2026-11-28T00-00-00-000Z",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (command, args) => {
+        calls.push({ command, args })
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(
+            join(args.at(-1)!, "pnpm-lock.yaml"),
+            "packages:\n  upstream:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/abc}\n",
+          )
+        }
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("success")
+    expect(calls.slice(0, 3).map((call) => call.args[0])).toEqual(["clone", "install", "run"])
+    expect(calls[0].args).toContain("https://gh-proxy.com/https://github.com/zhuweiyou/codearts2api.git")
+    expect(calls[1].args).toContain("--frozen-lockfile")
+    expect(calls[2].args).toContain("build")
+
+    const job = JSON.parse(await readFile(join(home, "update-job.json"), "utf8"))
+    expect(job).toMatchObject({
+      tag: "v0.1.17",
+      version: "0.1.17",
+      appRoot,
+      home,
+      healthUrl: "http://127.0.0.1:8080/healthz",
+    })
+    expect(job.stagingPath).not.toBe(appRoot)
+    expect(await readFile(join(job.stagingPath, "pnpm-lock.yaml"), "utf8")).toContain(
+      "tarball: https://gh-proxy.com/https://codeload.github.com/a/b/tar.gz/abc",
+    )
+    expect(calls.at(-1)?.args).toEqual(["/usr/local/libexec/codearts2api-update-apply"])
+  })
+
+  test("detaches hook stdio so service restart cannot terminate the deployment hook", async () => {
+    const { appRoot, home } = await fixture()
+    let hookStdio: unknown
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      hookPath: "/usr/local/libexec/codearts2api-update-apply",
+      sudo: false,
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command, args, options) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (args[0] === "/usr/local/libexec/codearts2api-update-apply") hookStdio = options.stdio
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    await service.apply()
+    expect(hookStdio).toBe("ignore")
+  })
+
+  test("preserves the successful hook state instead of overwriting it with applying", async () => {
+    const { appRoot, home } = await fixture()
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      hookPath: "/usr/local/libexec/codearts2api-update-apply",
+      sudo: false,
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (command, args) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (command === "/usr/local/libexec/codearts2api-update-apply") {
+          await writeFile(
+            join(home, "update-state.json"),
+            JSON.stringify({ phase: "success", currentVersion: "0.1.17", updateAvailable: false }),
+          )
+        }
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state).toMatchObject({ phase: "success", currentVersion: "0.1.17", updateAvailable: false })
+    expect(await service.status()).toMatchObject({ phase: "success" })
+    expect(JSON.parse(await readFile(join(home, "update-state.json"), "utf8"))).toMatchObject({
+      phase: "success",
+      currentVersion: "0.1.17",
+      updateAvailable: false,
+    })
+  })
+
+  test("stamps the exact release version after proxy rewriting makes the staged checkout dirty", async () => {
+    const { appRoot, home } = await fixture()
+    let staged = ""
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (command, args, options) => {
+        if (args[0] === "clone") {
+          staged = args.at(-1)!
+          await mkdir(join(staged, "scripts"), { recursive: true })
+          await copyFile(join(process.cwd(), "scripts/version.mjs"), join(staged, "scripts/version.mjs"))
+          await copyFile(join(process.cwd(), "package.json"), join(staged, "package.json"))
+          await writeFile(
+            join(staged, "pnpm-lock.yaml"),
+            "packages:\n  upstream:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/abc}\n",
+          )
+          await execFileAsync("git", ["init", "--quiet"], { cwd: staged })
+          await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: staged })
+          await execFileAsync("git", ["config", "user.name", "Test"], { cwd: staged })
+          await execFileAsync("git", ["add", "."], { cwd: staged })
+          await execFileAsync("git", ["commit", "--quiet", "-m", "release"], { cwd: staged })
+          await execFileAsync("git", ["tag", "v0.1.17"], { cwd: staged })
+        }
+        if (command === "pnpm" && args[0] === "run") {
+          await execFileAsync(process.execPath, ["scripts/version.mjs"], {
+            cwd: staged,
+            env: options.env,
+          })
+        }
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    await service.apply()
+    const job = JSON.parse(await readFile(join(home, "update-job.json"), "utf8"))
+    expect(await readFile(join(job.stagingPath, "src/generated/version.ts"), "utf8")).toContain('"0.1.17"')
+  })
+
+  test("leaves a built release ready for manual restart when no hook is configured", async () => {
+    const { appRoot, home } = await fixture()
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command, args) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("ready")
+    expect(state.message).toContain("手动")
+  })
+
+  test("rejects a second apply while an update is running", async () => {
+    const { appRoot, home } = await fixture()
+    let releaseInstall: (() => void) | undefined
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command, args) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (args[0] === "install") await new Promise<void>((resolve) => (releaseInstall = resolve))
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const first = service.apply()
+    for (let attempt = 0; attempt < 100 && !releaseInstall; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(releaseInstall).toBeTypeOf("function")
+    await expect(service.apply()).rejects.toThrow("正在进行")
+    await expect(service.check()).rejects.toThrow("正在进行")
+    await expect(service.saveProxy("https://other.example.com")).rejects.toThrow("正在进行")
+    releaseInstall?.()
+    await first
+  })
+
+  test("rejects check and apply while a proxy setting is being saved", async () => {
+    const { appRoot, home } = await fixture()
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+    })
+    const saving = service.saveProxy("https://proxy.example.com")
+    try {
+      await expect(service.check()).rejects.toThrow("正在进行")
+      await expect(service.apply()).rejects.toThrow("正在进行")
+    } finally {
+      await saving
+    }
+  })
+
+  test("rejects mutations from a second process while an update task lock is active", async () => {
+    const { appRoot, home } = await fixture()
+    let releaseInstall: (() => void) | undefined
+    const options = {
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command: string, args: string[]) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (args[0] === "install") await new Promise<void>((resolve) => (releaseInstall = resolve))
+        return { stdout: "", stderr: "" }
+      },
+    }
+    const first = createUpdateService(options)
+    const second = createUpdateService(options)
+    await first.check()
+    const applying = first.apply()
+    for (let attempt = 0; attempt < 100 && !releaseInstall; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(releaseInstall).toBeTypeOf("function")
+    await expect(second.apply()).rejects.toThrow("正在进行")
+    await expect(second.check()).rejects.toThrow("正在进行")
+    await expect(second.saveProxy("https://other.example.com")).rejects.toThrow("正在进行")
+    releaseInstall?.()
+    await applying
+  })
+
+  test("recovers a stale task lock and interrupted busy state after a restart", async () => {
+    const { appRoot, home } = await fixture()
+    await writeFile(
+      join(home, "update-state.json"),
+      JSON.stringify({
+        currentVersion: "0.1.16",
+        proxy: "https://gh-proxy.com/",
+        phase: "applying",
+        updateAvailable: true,
+        sourceUpdateSupported: true,
+      }),
+    )
+    const lock = join(home, "update-task.lock")
+    await mkdir(lock)
+    await writeFile(join(lock, "owner.json"), JSON.stringify({ pid: 999999, token: "stale" }))
+    const service = createUpdateService({ appRoot, home, currentVersion: "0.1.16" })
+
+    const state = await service.status()
+    expect(state.phase).toBe("failed")
+    expect(state.error).toContain("上次更新中断")
+    await expect(readFile(join(home, "update-task.lock"), "utf8")).rejects.toThrow()
+  })
+
+  test("rejects source updates when the runtime has no build inputs", async () => {
+    const { appRoot, home } = await fixture()
+    await rm(join(appRoot, "pnpm-lock.yaml"))
+    const run = vi.fn(async () => ({ stdout: "", stderr: "" }))
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run,
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.sourceUpdateSupported).toBe(false)
+    expect(state.phase).toBe("failed")
+    expect(state.error).toContain("镜像")
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  test("removes the staged build after a failed update", async () => {
+    const { appRoot, home } = await fixture()
+    let staged = ""
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command, args) => {
+        if (args[0] === "clone") {
+          staged = args.at(-1)!
+          await mkdir(staged, { recursive: true })
+          await writeFile(join(staged, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (args[0] === "run") throw new Error("build failed")
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("failed")
+    expect(await readdir(join(home, "updates"))).toEqual([])
+  })
+
+  test("records a failed build and allows retry", async () => {
+    const { appRoot, home } = await fixture()
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (_command, args) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+        }
+        if (args[0] === "run") throw new Error("build failed")
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("failed")
+    expect(state.error).toContain("build failed")
+  })
+})

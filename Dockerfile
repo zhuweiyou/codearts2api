@@ -22,6 +22,8 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
   PNPM_CONFIG_MINIMUM_RELEASE_AGE=0 pnpm install --frozen-lockfile
 
 COPY . .
+ARG CODEARTS2API_VERSION
+ENV CODEARTS2API_VERSION=$CODEARTS2API_VERSION
 RUN pnpm run build
 
 # 剪掉 devDependencies：运行期只需要 express / @deepseek-ai/* / dsh-providers-hub。
