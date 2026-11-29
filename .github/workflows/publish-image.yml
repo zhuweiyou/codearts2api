@@ -264,7 +264,7 @@ jobs:
   # 因此只需一个普通 runner。
   merge:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: ${{ always() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
