@@ -92,6 +92,8 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
             arch: arm64
+        # PR 只验证 amd64；完整双架构在 tag / latest 发布时构建。
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
