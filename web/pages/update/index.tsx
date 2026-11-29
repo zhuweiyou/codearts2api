@@ -95,7 +95,7 @@ export default function UpdatePage() {
   }, [busy, phase, trackingApply])
 
   return (
-    <section className="c2a-view" id="c2a-view-update" data-view="update" role="tabpanel" aria-label="版本与更新">
+    <section className="c2a-view" id="c2a-view-update" data-view="update">
       <div className="c2a-page" data-c2a-page="update">
         <div className="c2a-page-head">
           <div>

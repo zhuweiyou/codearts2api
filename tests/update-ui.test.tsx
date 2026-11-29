@@ -46,6 +46,16 @@ afterEach(() => {
 })
 
 describe("update UI", () => {
+  test("uses page landmark semantics instead of an orphan tabpanel", async () => {
+    render(
+      <MemoryRouter>
+        <UpdatePage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole("heading", { name: "版本与更新", level: 1 })).toBeTruthy()
+    expect(screen.queryByRole("tabpanel")).toBeNull()
+  })
+
   test("shows a version link in the top bar", async () => {
     render(
       <MemoryRouter>
