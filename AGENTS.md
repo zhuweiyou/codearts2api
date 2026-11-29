@@ -232,11 +232,12 @@ docker run -d --name codearts2api \
 
 | 触发方式                    | 镜像标签与行为                                               |
 | --------------------------- | ------------------------------------------------------------ |
-| 推送到默认分支              | 发布 `latest` 与 `sha-<完整提交 SHA>`                        |
-| 推送版本标签（如 `v1.2.3`） | 发布 `1.2.3`、`1.2` 与 SHA 标签；`latest` 始终跟随默认分支   |
-| Pull request                | 构建两种架构以验证 Dockerfile，不登录 GHCR、不发布镜像       |
-| Actions 页手动运行          | 发布所选分支或标签的 SHA 镜像；选默认分支时同时更新 `latest` |
-| 自动升级依赖并成功推送      | 直接复用发布流程，构建升级后的提交；无更新或升级失败则跳过   |
+| 推送到默认分支 / Release    | 由 release-tag 在打 tag 后调用；发布 `latest`、`0.1.N`、`0.1` 与 `sha-<完整提交 SHA>`，全部指向同一个 digest |
+| Pull request                | 仅构建 amd64 验证 Dockerfile，不登录 GHCR、不发布镜像         |
+| Actions 页手动运行          | 构建所选 ref 的 `sha-<sha>` 镜像；只有 tag ref 的正式版本才生成版本 / minor 标签，`latest` 需勾选 `publish_latest` 且版本合法 |
+| 自动升级依赖并成功推送      | 统一走 release-tag → publish-image；无更新或升级失败则跳过   |
+
+> 手动运行 `workflow_dispatch` 时，要生成 `0.1.N` / `0.1` 标签，请把 `ref` 填成对应的 `v0.1.N` tag；从普通分支输入版本号只生成 `sha-...` 镜像。
 
 发布使用内置 `GITHUB_TOKEN`，无需额外 Secret。首次发布后，如需匿名拉取，
 在仓库的 **Packages → 镜像包 → Package settings** 中将可见性设为 **Public**。
@@ -500,18 +501,16 @@ data URL → 重写请求体再转发，**不改上游**。必须带的防护：
 
 ### 自动发版（每次进 main 就发一个小版本）
 
-工作流：`.github/workflows/release-tag.yml`。**每次 `main` 有新提交**（合并 PR，
+工作流：`.github/workflows/release-tag.yml`。**每次 `main` 有新提交**（直接 push、PR 合并后的 push，
 或自动同步上游）都会：
 
 1. 先跑测试门禁（`vp lint` / `typecheck` / `build:web` / `vp test`）—— **绿了才继续**；
-2. 计算下一个版本号 `v0.1.<N+1>`（现有最大 `v0.1.N` 加一；首版 `v0.1.1`），给该提交打 tag 并推送；
-3. tag 触发 `publish-image.yml` 构建版本镜像（`:0.1.N` / `:0.1` / `:sha-…`）；
-4. 创建一条 GitHub Release：正文按「上个 tag → 本次」的提交生成 —— **PR 合并只取标题；自动升级那条会把它 commit body 里的「上游改动」逐条缩进展开**（效果同旧 CHANGELOG）。
+2. 计算下一个版本号 `v0.1.<N+1>`（现有最大 `v0.1.N` 加一；首版 `v0.1.1`），给该提交打 tag 并创建 GitHub Release；
+3. 在同一个 workflow 内调用 `publish-image.yml`，用 tag 推导出的版本构建双架构镜像；`latest` / `:0.1.N` / `:0.1` / `sha-...` 指向同一个 digest；
+4. 自动同步上游（`upgrade-upstream.yml`）通过 `workflow_call` 走同一条发布链。
 
-> ⚠️ 推 tag 用的是仓库 Secret **`RELEASE_PAT`**（PAT），不是 `GITHUB_TOKEN` ——
-> `GITHUB_TOKEN` 推的 ref 不会触发其它工作流，那样 tag 唤不醒 `publish-image`。
-> 自动同步上游那条（`upgrade-upstream.yml`）因为用 `GITHUB_TOKEN` push，不会触发
-> `on:push` 的 `release-tag`，故由它显式 `workflow_call` 调一次。
+> ⚠️ 推 tag 使用仓库 Secret **`RELEASE_PAT`**（PAT）以保证独立写权限；镜像发布不再依赖 tag push 触发，
+> 而是由 `release-tag.yml` 的 `publish` job 直接调用 `publish-image.yml`。
 >
 > 想补充某次发布的说明，直接到 GitHub 编辑那条 Release 的正文即可。
 
