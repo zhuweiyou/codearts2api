@@ -70,6 +70,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       already: ${{ steps.version.outputs.already }}
+      is_latest: ${{ steps.version.outputs.is_latest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -87,14 +88,25 @@ jobs:
           git fetch --tags --force
           EXISTING=$(git describe --tags --exact-match HEAD 2>/dev/null || true)
           if echo "$EXISTING" | grep -qE '^v0\.1\.[0-9]+$'; then
-            echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "version=$EXISTING" >> "$GITHUB_OUTPUT"
+            LAST=$(git tag -l 'v0.1.*' --sort=-v:refname | head -n1)
+            {
+              echo "already=true"
+              echo "version=$EXISTING"
+              if [ "$LAST" = "$EXISTING" ]; then
+                echo "is_latest=true"
+              else
+                echo "is_latest=false"
+              fi
+            } >> "$GITHUB_OUTPUT"
             echo "HEAD already tagged $EXISTING"
           else
             LAST=$(git tag -l 'v0.1.*' --sort=-v:refname | head -n1)
             if [ -z "$LAST" ]; then NEXT=1; else N=${LAST#v0.1.}; NEXT=$((N + 1)); fi
-            echo "already=false" >> "$GITHUB_OUTPUT"
-            echo "version=v0.1.$NEXT" >> "$GITHUB_OUTPUT"
+            {
+              echo "already=false"
+              echo "is_latest=true"
+              echo "version=v0.1.$NEXT"
+            } >> "$GITHUB_OUTPUT"
             echo "Releasing v0.1.$NEXT (previous: ${LAST:-none})"
           fi
 
@@ -145,4 +157,4 @@ jobs:
     with:
       ref: ${{ needs.tag.outputs.version }}
       version: ${{ needs.tag.outputs.version }}
-      publish_latest: ${{ needs.tag.outputs.already == 'false' }}
+      publish_latest: ${{ needs.tag.outputs.is_latest == 'true' }}
