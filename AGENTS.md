@@ -234,8 +234,10 @@ docker run -d --name codearts2api \
 | --------------------------- | ------------------------------------------------------------ |
 | 推送到默认分支 / Release    | 由 release-tag 在打 tag 后调用；发布 `latest`、`0.1.N`、`0.1` 与 `sha-<完整提交 SHA>`，全部指向同一个 digest |
 | Pull request                | 仅构建 amd64 验证 Dockerfile，不登录 GHCR、不发布镜像         |
-| Actions 页手动运行          | 构建所选 ref 的 `sha-<sha>` 镜像；正式版本会自动生成版本 / minor 标签，只有勾选 `publish_latest` 且版本合法才更新 `latest` |
+| Actions 页手动运行          | 构建所选 ref 的 `sha-<sha>` 镜像；只有 tag ref 的正式版本才生成版本 / minor 标签，`latest` 需勾选 `publish_latest` 且版本合法 |
 | 自动升级依赖并成功推送      | 统一走 release-tag → publish-image；无更新或升级失败则跳过   |
+
+> 手动运行 `workflow_dispatch` 时，要生成 `0.1.N` / `0.1` 标签，请把 `ref` 填成对应的 `v0.1.N` tag；从普通分支输入版本号只生成 `sha-...` 镜像。
 
 发布使用内置 `GITHUB_TOKEN`，无需额外 Secret。首次发布后，如需匿名拉取，
 在仓库的 **Packages → 镜像包 → Package settings** 中将可见性设为 **Public**。
