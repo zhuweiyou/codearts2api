@@ -113,11 +113,35 @@ jobs:
         id: version
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISH_LATEST: ${{ inputs.publish_latest == true }}
+          TARGET_REF: ${{ inputs.ref || github.ref }}
+          TARGET_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version="${REQUESTED_VERSION#v}"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+          if [[ -z "$version" ]]; then
+            if [[ "$TARGET_REF" == refs/tags/v* ]]; then
+              version="${TARGET_REF_NAME#v}"
+            elif [[ "$TARGET_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              version="${TARGET_REF#v}"
+            fi
+          fi
+          if [[ -z "$version" ]]; then
             version="0.0.0-dev.$(git rev-parse --short=7 HEAD)"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::无效的版本号：$version"
+            exit 1
+          fi
+          if [[ "$PUBLISH_LATEST" == "true" ]]; then
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::发布 latest 只接受稳定版本号，当前为：$version"
+              exit 1
+            fi
+            if [[ "$TARGET_REF" != refs/tags/v[0-9]* && ! "$TARGET_REF" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::发布 latest 需要明确的版本 tag，当前 ref：$TARGET_REF"
+              exit 1
+            fi
           fi
           minor=""
           if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\. ]]; then

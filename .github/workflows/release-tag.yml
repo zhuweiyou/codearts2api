@@ -1,9 +1,8 @@
 name: Release tag
 
 # 每次 main 拿到新提交（直接 push、PR 合并后的 push、或自动同步上游）就发一个小版本：
-# 计算 v0.1.<N+1>，给该提交打 tag，然后在同一个 Release workflow 内直接调用
-# publish-image.yml 构建版本镜像（0.1.N / 0.1 / latest 指向同一个 digest）；
-# 最后创建一条 GitHub Release，更新记录写在 Release 正文里。
+# 计算 v0.1.<N+1>，给该提交打 tag 并创建 GitHub Release，然后在同一个 Release
+# workflow 内直接调用 publish-image.yml 构建版本镜像（0.1.N / 0.1 / latest 指向同一个 digest）。
 #
 # 两条来源：
 #   ① PR 合并 / 直接 push main → 本工作流被 on:push 触发；
@@ -28,7 +27,6 @@ on:
 
 permissions:
   contents: write
-  packages: write
 
 # 串行发版：两次合并几乎同时到达时，避免都读到同一个 last tag 而撞号。
 # （上游 LESSONS 记过 "two sessions tagged one commit twice" 的教训。）
@@ -37,8 +35,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 测试门禁：绿了才 tag（magpie 做法）。publish-image 在 tag 触发的构建里还会
-  # 再跑一次测试；这里多跑一遍，是为了让 tag 绝不指向一个没通过测试的提交。
+  # 测试门禁：绿了才 tag（magpie 做法）。publish job 通过 workflow_call 调
+  # publish-image 时还会再跑一次测试；这里多跑一遍，是为了让 tag 绝不指向一个没通过测试的提交。
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -71,6 +69,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      already: ${{ steps.version.outputs.already }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -146,4 +145,4 @@ jobs:
     with:
       ref: ${{ needs.tag.outputs.version }}
       version: ${{ needs.tag.outputs.version }}
-      publish_latest: true
+      publish_latest: ${{ needs.tag.outputs.already == 'false' }}
