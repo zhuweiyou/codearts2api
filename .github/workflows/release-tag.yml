@@ -14,6 +14,9 @@ name: Release tag
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - ".github/**"
   workflow_call:
     inputs:
       ref:
@@ -158,3 +161,4 @@ jobs:
       ref: ${{ needs.tag.outputs.version }}
       version: ${{ needs.tag.outputs.version }}
       publish_latest: ${{ needs.tag.outputs.is_latest == 'true' }}
+      skip_tests: true

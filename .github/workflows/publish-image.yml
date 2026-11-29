@@ -30,6 +30,10 @@ on:
         description: Also tag the built image as latest
         default: false
         type: boolean
+      skip_tests:
+        description: Skip tests when the caller already ran them
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -45,6 +49,7 @@ env:
 jobs:
   # ── 先跑测试门禁（lint/类型/测试）；通过后 build 才构建镜像 ──
   test:
+    if: ${{ inputs.skip_tests != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -82,6 +87,9 @@ jobs:
   # 汇总成一个多架构 manifest list。这样最终 tag 才会同时指向 amd64 与 arm64。
   build:
     needs: test
+    # 发布 workflow 已经通过自己的 test 后，publish-image 的 test 会被 skip；
+    # 这里允许 build 在 skipped 的情况下继续，但失败时仍然停止。
+    if: ${{ always() && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:

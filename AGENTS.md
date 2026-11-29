@@ -504,6 +504,9 @@ data URL → 重写请求体再转发，**不改上游**。必须带的防护：
 工作流：`.github/workflows/release-tag.yml`。**每次 `main` 有新提交**（直接 push、PR 合并后的 push，
 或自动同步上游）都会：
 
+> 只修改 `**/*.md` 或 `.github/**` 的提交不会触发 `release-tag`，因此不会创建 tag、Release 或镜像；
+> 下一次代码 / 构建相关变更会按正常版本号发布。
+
 1. 先跑测试门禁（`vp lint` / `typecheck` / `build:web` / `vp test`）—— **绿了才继续**；
 2. 计算下一个版本号 `v0.1.<N+1>`（现有最大 `v0.1.N` 加一；首版 `v0.1.1`），给该提交打 tag 并创建 GitHub Release；
 3. 在同一个 workflow 内调用 `publish-image.yml`，用 tag 推导出的版本构建双架构镜像；`latest` / `:0.1.N` / `:0.1` / `sha-...` 指向同一个 digest；
