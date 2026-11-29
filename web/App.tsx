@@ -2,10 +2,10 @@
  * /admin 外壳（React Router 显式路由，basename=/admin）。
  * 全局状态用 zustand（store/theme），横切逻辑抽成 hooks；路由表见 ./routes.tsx。
  */
+import clsx from "clsx"
 import { Suspense, useEffect, useRef, useState } from "react"
-import { useLocation, useNavigate, useRoutes } from "react-router-dom"
+import { Link, NavLink, useLocation, useRoutes } from "react-router-dom"
 
-import { ensureUpstreamPage } from "./api/upstream"
 import { routes } from "./routes"
 
 import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
@@ -23,27 +23,17 @@ const NAV: { id: ViewId; label: string; title: string }[] = [
 ]
 
 export default function App() {
-  const navigate = useNavigate()
   const location = useLocation()
   const routeEl = useRoutes(routes)
   const { theme, setTheme } = useThemeStore()
   const showLogout = useAdminAuthVisible()
   useMeasureGutter()
 
-  // 登录成功后再预加载上游界面，触发 apply() 注入 dim-jh-* 全局样式。
-  // 登录页不依赖上游 bundle；即使这里失败，也只是渠道视图报错，不影响登录。
-  useEffect(() => {
-    let alive = true
-    void ensureUpstreamPage().catch((error) => {
-      if (alive) console.warn("[admin] 上游界面预加载失败：", String(error))
-    })
-    return () => {
-      alive = false
-    }
-  }, [])
-
   const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const themeWrapRef = useRef<HTMLSpanElement | null>(null)
+  const actionsRef = useRef<HTMLDivElement | null>(null)
+  const moreRef = useRef<HTMLButtonElement | null>(null)
 
   const seg = location.pathname.replace(/^\//, "").split("/")[0]
   const view: ViewId = seg === "channels" || seg === "callers" ? (seg as ViewId) : "overview"
@@ -52,55 +42,78 @@ export default function App() {
     document.documentElement.setAttribute("data-c2a-view", view)
     const label = NAV.find((n) => n.id === view)?.label
     document.title = (label ? label + " · " : "") + "codearts2api"
-  }, [view])
+    setMenuOpen(false)
+    setMobileMenuOpen(false)
+  }, [view, location.pathname])
 
-  // 点外部关闭主题菜单
   useEffect(() => {
     if (!menuOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (themeWrapRef.current && !themeWrapRef.current.contains(e.target as Node)) setMenuOpen(false)
+    const onDown = (event: MouseEvent) => {
+      if (themeWrapRef.current && !themeWrapRef.current.contains(event.target as Node)) setMenuOpen(false)
     }
     document.addEventListener("mousedown", onDown, true)
     return () => document.removeEventListener("mousedown", onDown, true)
   }, [menuOpen])
 
-  const themeMeta = THEMES.find((t) => t.id === theme) ?? THEMES[0]
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (actionsRef.current?.contains(target) || moreRef.current?.contains(target)) return
+      setMobileMenuOpen(false)
+      setMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setMobileMenuOpen(false)
+      setMenuOpen(false)
+      moreRef.current?.focus()
+    }
+    document.addEventListener("mousedown", onDown, true)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDown, true)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [mobileMenuOpen])
+
+  const themeMeta = THEMES.find((item) => item.id === theme) ?? THEMES[0]
 
   return (
     <div className="c2a-app">
       <header className="c2a-topbar">
         <div className="c2a-topbar-inner">
-          <a
-            className="c2a-brand"
-            href="/admin/overview"
-            aria-label="codearts2api 总览"
-            onClick={(e) => {
-              e.preventDefault()
-              navigate("/overview")
-            }}
-          >
+          <Link className="c2a-brand" to="/overview" aria-label="codearts2api 总览">
             <span className="c2a-brand-mark" aria-hidden="true"></span>
             <span className="c2a-brand-text">codearts2api</span>
-          </a>
-          <nav className="c2a-nav" id="c2a-nav" role="tablist" aria-label="主导航">
+          </Link>
+          <nav className="c2a-nav" id="c2a-nav" aria-label="主导航">
             {NAV.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="c2a-nav-item"
-                role="tab"
-                data-nav={item.id}
-                aria-controls={"c2a-view-" + item.id}
-                aria-selected={view === item.id ? "true" : "false"}
-                title={item.title}
-                tabIndex={view === item.id ? 0 : -1}
-                onClick={() => navigate("/" + item.id)}
-              >
+              <NavLink key={item.id} className="c2a-nav-item" data-nav={item.id} title={item.title} to={"/" + item.id}>
                 {item.label}
-              </button>
+              </NavLink>
             ))}
           </nav>
-          <div className="c2a-actions" id="c2a-actions">
+          <button
+            ref={moreRef}
+            type="button"
+            className="c2a-btn c2a-icon-btn c2a-more-btn"
+            aria-label="更多操作"
+            aria-controls="c2a-actions"
+            aria-expanded={mobileMenuOpen ? "true" : "false"}
+            onClick={() => {
+              setMobileMenuOpen((value) => !value)
+              setMenuOpen(false)
+            }}
+          >
+            ⋯
+          </button>
+          <div
+            ref={actionsRef}
+            className={clsx("c2a-actions", mobileMenuOpen && "c2a-actions--open")}
+            id="c2a-actions"
+            aria-label="后台操作"
+          >
             <OAuthRelayFix />
             <span ref={themeWrapRef} className="c2a-inline-flex">
               <button
@@ -111,25 +124,25 @@ export default function App() {
                 aria-expanded={menuOpen ? "true" : "false"}
                 aria-label="切换主题"
                 title={"主题：" + themeMeta.label}
-                onClick={() => setMenuOpen((v) => !v)}
+                onClick={() => setMenuOpen((value) => !value)}
               >
                 {themeMeta.icon}
               </button>
               {menuOpen ? (
                 <div className="c2a-menu" role="menu">
-                  {THEMES.map((t) => (
+                  {THEMES.map((item) => (
                     <button
-                      key={t.id}
+                      key={item.id}
                       type="button"
                       className="c2a-menu-item"
                       role="menuitemradio"
-                      aria-checked={t.id === theme ? "true" : "false"}
+                      aria-checked={item.id === theme ? "true" : "false"}
                       onClick={() => {
-                        setTheme(t.id)
+                        setTheme(item.id)
                         setMenuOpen(false)
                       }}
                     >
-                      {t.icon + "  " + t.label}
+                      {item.icon + "  " + item.label}
                     </button>
                   ))}
                 </div>
@@ -155,6 +168,13 @@ export default function App() {
       <main className="c2a-main">
         <Suspense fallback={<div className="c2a-suspense">加载中…</div>}>{routeEl}</Suspense>
       </main>
+      <nav className="c2a-bottom-nav" aria-label="底部导航">
+        {NAV.map((item) => (
+          <NavLink key={item.id} className="c2a-bottom-nav-item" to={"/" + item.id}>
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
     </div>
   )
 }

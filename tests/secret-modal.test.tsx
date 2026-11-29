@@ -22,3 +22,12 @@ test("渲染明文 Key 与两个按钮", () => {
   assert.ok(screen.getByRole("button", { name: "复制 Key" }))
   assert.ok(screen.getByRole("button", { name: "关闭" }))
 })
+
+test("调用方 Key 弹窗不依赖渠道页上游样式", () => {
+  const { container } = render(<SecretModal secret="sk-abc" onClose={() => {}} />)
+  const classes = Array.from(container.querySelectorAll("[class]")).flatMap((el) => Array.from(el.classList))
+  assert.equal(
+    classes.some((name) => name.startsWith("dim-jh-")),
+    false,
+  )
+})

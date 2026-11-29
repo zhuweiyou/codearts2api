@@ -1,3 +1,36 @@
+.alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.alerts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--c2a-border, #e5e6eb);
+  border-radius: 999px;
+  background: var(--c2a-surface-2, #f7f8fa);
+  color: var(--c2a-text-2, #4e5969);
+  font-size: 12px;
+  line-height: 18px;
+}
+.alerts .dot {
+  background: currentColor;
+}
+.alerts .bad {
+  border-color: color-mix(in srgb, var(--c2a-err, #d93025) 30%, var(--c2a-border, #e5e6eb));
+  background: var(--c2a-err-soft, #fff5f4);
+  color: var(--c2a-err, #d93025);
+}
+.alerts .warn {
+  border-color: color-mix(in srgb, var(--c2a-warn, #b45309) 30%, var(--c2a-border, #e5e6eb));
+  background: var(--c2a-warn-soft, #fff8eb);
+  color: var(--c2a-warn, #b45309);
+}
 .tblWrap {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -42,7 +75,7 @@ details.chan > summary:focus-visible {
 .tbl th {
   text-align: left;
   font-weight: 600;
-  color: var(--dsw-alias-label-tertiary, #8f959e);
+  color: var(--c2a-text-3);
   padding: 4px 6px;
   border-bottom: 1px solid var(--dsw-alias-border-default, #e5e5e5);
   white-space: nowrap;
@@ -67,7 +100,7 @@ details.chan > summary:focus-visible {
   color: var(--dsw-alias-label-primary, #1f2329);
 }
 .muted {
-  color: var(--dsw-alias-label-tertiary, #8f959e);
+  color: var(--c2a-text-3);
 }
 .err {
   color: var(--dsw-alias-state-error-primary, #d93025);

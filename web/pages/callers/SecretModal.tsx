@@ -1,4 +1,3 @@
-import clsx from "clsx"
 import styles from "./SecretModal.module.less"
 import { useEffect, useRef, useState } from "react"
 
@@ -38,23 +37,22 @@ export function SecretModal({ secret, onClose }: { secret: string; onClose: () =
   }
 
   return (
-    <div className="dim-jh-modalOverlay" style={{ zIndex: 3300 }}>
+    <div className={styles.overlay} style={{ zIndex: 3300 }}>
       <div
         role="dialog"
         aria-modal="true"
-        className={clsx("dim-jh-modal", styles.scope)}
+        aria-label="新 Key 已创建"
+        className={styles.scope}
         style={{ width: "min(560px,calc(100vw - 24px))" }}
       >
-        <div className="dim-jh-modalHead">
-          <div className="dim-jh-modalTitle">
+        <div className={styles.head}>
+          <div className={styles.title}>
             <strong>新 Key 已创建</strong>
-            <span className="dim-jh-modalSubtitle">这串明文只显示这一次</span>
+            <span className={styles.subtitle}>这串明文只显示这一次</span>
           </div>
         </div>
-        <div className="dim-jh-modalBody">
-          <p className="dim-jh-modalHint">
-            复制给调用方，关掉就再也看不到了（服务端只存哈希）。点一下下面这串可以全选。
-          </p>
+        <div className={styles.body}>
+          <p className={styles.hint}>复制给调用方，关掉就再也看不到了（服务端只存哈希）。点一下下面这串可以全选。</p>
           <div className={styles.secret} ref={secretRef} onClick={() => selectAllText(secretRef.current)}>
             {secret}
           </div>
@@ -62,10 +60,10 @@ export function SecretModal({ secret, onClose }: { secret: string; onClose: () =
             {hint}
           </div>
           <div className={styles.row}>
-            <button type="button" className="dim-jh-btn" onClick={doCopy}>
+            <button type="button" className={styles.button} onClick={doCopy}>
               复制 Key
             </button>
-            <button type="button" className="dim-jh-btn" onClick={onClose}>
+            <button type="button" className={styles.button} onClick={onClose}>
               关闭
             </button>
           </div>

@@ -19,6 +19,7 @@ import { AGGREGATE_PROVIDERS } from "../../core/upstream.ts"
 
 /** 余额缓存时长：5 分钟，避免多个浏览器窗口同时打上游。 */
 const BALANCE_TTL_MS = 5 * 60 * 1000
+const BALANCE_CONCURRENCY = 4
 const PERMANENT_BALANCE_PROVIDERS = new Set(["cline", "codely"])
 const PERMANENT_PACKAGE_PROVIDERS = new Set(["loomy", "magicrew", "magicrewintl"])
 
@@ -26,6 +27,19 @@ const PERMANENT_PACKAGE_PROVIDERS = new Set(["loomy", "magicrew", "magicrewintl"
 function ledgerProviderOf(bucketKey) {
   const parts = String(bucketKey).split("|")
   return parts.length === 4 ? parts[1] : ""
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = []
+  let cursor = 0
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor++
+      results[index] = await fn(items[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+  return results
 }
 
 /** 余额接口错误的可读文案。 */
@@ -64,7 +78,7 @@ export function createDashboard(deps: DashboardOptions) {
   let balanceCache = { at: 0, value: undefined }
   let balanceInflight = null
 
-  /** 余额：逐渠道串行调用 credits.balances（传数组会报 unsupported provider: undefined）。 */
+  /** 余额：有界并发调用 credits.balances（传数组会报 unsupported provider: undefined）。 */
   async function balances(providers, fresh) {
     if (!fresh && balanceCache.value !== undefined && Date.now() - balanceCache.at < BALANCE_TTL_MS) {
       return { value: balanceCache.value, cachedAt: balanceCache.at }
@@ -74,14 +88,14 @@ export function createDashboard(deps: DashboardOptions) {
       return { value, cachedAt: balanceCache.at }
     }
     balanceInflight = (async () => {
-      const out = {}
-      for (const provider of providers) {
+      const entries = await mapLimit(providers, BALANCE_CONCURRENCY, async (provider) => {
         try {
-          out[provider] = await deps.rpc("credits.balances", { provider })
+          return [provider, await deps.rpc("credits.balances", { provider })] as const
         } catch (error) {
-          out[provider] = { error: errorText(error) }
+          return [provider, { error: errorText(error) }] as const
         }
-      }
+      })
+      const out = Object.fromEntries(entries)
       balanceCache = { at: Date.now(), value: out }
       return out
     })()
@@ -154,36 +168,44 @@ export function createDashboard(deps: DashboardOptions) {
   }
 
   async function collectUsage(today) {
+    const anchor = new Date(today + "T00:00:00+08:00").getTime()
+    const start = utc8Day(new Date(anchor - 13 * 86400000))
     let files
     try {
-      files = (await readdir(usageDir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))
+      files = (await readdir(usageDir)).filter((f) => {
+        if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)) return false
+        const date = f.slice(0, 10)
+        return date >= start && date <= today
+      })
     } catch {
       files = []
     }
 
     const byDate = new Map()
-    for (const f of files) {
-      const date = f.slice(0, 10)
-      const agg = { date, requests: 0, ok: 0, errors: 0, inTokens: 0, outTokens: 0, models: {}, callers: {} }
-      for (const r of await readJsonl(join(usageDir, f))) {
-        agg.requests += 1
-        if ((r.status === undefined ? 200 : r.status) < 400) agg.ok += 1
-        else agg.errors += 1
-        // in_tokens 可能为 null，必须 or 0
-        agg.inTokens += r.in_tokens || 0
-        agg.outTokens += r.out_tokens || 0
-        const model = String(r.model || "?")
-        agg.models[model] = (agg.models[model] || 0) + 1
-        const caller = String(r.caller || "?")
-        agg.callers[caller] = (agg.callers[caller] || 0) + 1
-      }
-      byDate.set(date, agg)
-    }
+    const entries = await Promise.all(
+      files.map(async (f) => {
+        const date = f.slice(0, 10)
+        const agg = { date, requests: 0, ok: 0, errors: 0, inTokens: 0, outTokens: 0, models: {}, callers: {} }
+        for (const r of await readJsonl(join(usageDir, f))) {
+          agg.requests += 1
+          if ((r.status === undefined ? 200 : r.status) < 400) agg.ok += 1
+          else agg.errors += 1
+          // in_tokens 可能为 null，必须 or 0
+          agg.inTokens += r.in_tokens || 0
+          agg.outTokens += r.out_tokens || 0
+          const model = String(r.model || "?")
+          agg.models[model] = (agg.models[model] || 0) + 1
+          const caller = String(r.caller || "?")
+          agg.callers[caller] = (agg.callers[caller] || 0) + 1
+        }
+        return [date, agg] as const
+      }),
+    )
+    for (const [date, agg] of entries) byDate.set(date, agg)
 
     // 连续 14 天窗口：缺日志的天补 empty。否则前端会把仅有的几根柱子等分铺满整宽，
     // 视觉上等于「这几天天天爆量」，缺失的天完全看不见。
     const days = []
-    const anchor = new Date(today + "T00:00:00+08:00").getTime()
     for (let i = 13; i >= 0; i -= 1) {
       // 必须走 utc8Day，不能 toISOString()：UTC+8 的 00:00-08:00 会退到前一天，
       // 导致「今天」这一格整个消失（症状：今日用量卡有数、趋势图最后一格空白）。
@@ -427,50 +449,58 @@ export function createDashboard(deps: DashboardOptions) {
   }
   async function snapshot({ fresh = false } = {}) {
     const today = utc8Day()
-    const state = (await readJson(join(jetHub, "state.json"))) || {}
+    const statePromise = readJson(join(jetHub, "state.json"))
+    const callersPromise = readJson(join(dataDir, "caller-keys.json"))
+    const catalogPromise = readJson(join(jetHub, "model-catalog.json"))
+    const checkinPromise = checkinOf()
+    const usagePromise = collectUsage(today)
+    const ledgerPromise = collectLedger()
+    const gatewayPromise = deps.gateway ? Promise.resolve().then(() => deps.gateway()) : Promise.resolve({})
+    const modelsPromise = (async () => {
+      const catalog = await catalogPromise
+      if (Array.isArray(catalog) && catalog.length > 0) return catalog
+      if (Array.isArray(catalog?.models) && catalog.models.length > 0) return catalog.models
+      if (typeof deps.rpc === "function") {
+        try {
+          const gw = await deps.rpc("gateway.getEnabled", {})
+          if (Array.isArray(gw?.models)) return gw.models
+        } catch {
+          /* 拿不到就留空，前端显示「清单为空」 */
+        }
+      }
+      return []
+    })()
+
+    const state = (await statePromise) || {}
     const accounts = accountsOf(state)
     const providers = [...new Set(accounts.map((a) => a.provider).filter(Boolean))]
-    // ⚠️ 解构出的变量不能叫 balances —— 与上面的 balances() 函数同名会在本作用域
-    //    形成 TDZ，调用时抛 ReferenceError: Cannot access 'balances' before initialization。
-    const { value: balanceMap, cachedAt } = await balances(providers, fresh)
+    const balancePromise = balances(providers, fresh)
 
-    const callers = await readJson(join(dataDir, "caller-keys.json"))
-
-    // 模型清单：优先读 model-catalog.json（若有），否则回落 gateway.getEnabled 的 models。
-    // ⚠️ 该网关的 data/jet-hub 下**没有** model-catalog.json，所以不能只靠文件。
-    let models = []
-    const catalog = await readJson(join(jetHub, "model-catalog.json"))
-    if (Array.isArray(catalog)) models = catalog
-    else if (Array.isArray(catalog?.models)) models = catalog.models
-    if (models.length === 0 && typeof deps.rpc === "function") {
-      try {
-        const gw = await deps.rpc("gateway.getEnabled", {})
-        if (Array.isArray(gw?.models)) models = gw.models
-      } catch {
-        /* 拿不到就留空，前端显示「清单为空」 */
-      }
-    }
+    const [callers, checkin, usage, ledger, gateway, models, balanceResult] = await Promise.all([
+      callersPromise,
+      checkinPromise,
+      usagePromise,
+      ledgerPromise,
+      gatewayPromise,
+      modelsPromise,
+      balancePromise,
+    ])
+    const { value: balanceMap, cachedAt } = balanceResult
 
     return {
       generatedAt: new Date().toISOString(),
-      // 同步/异步都支持：上游 readGatewayState 是 async，统一 await 最省事。
-      gateway: deps.gateway ? await deps.gateway() : {},
+      gateway,
       accounts,
       balances: balanceMap,
       balancesCachedAt: cachedAt,
       models,
-      // ⚠️ auto-checkin.json 里**没有** ranToday 字段（那是 RPC usage.autoCheckin 现算的），
-      //    直接透传会让前端 `c.ranToday === true` 恒为 false，显示「今日签到 未完成」——
-      //    2026-11-02 用户实测报「为什么显示今日签到未完成，最近 2026-11-02」。
-      //    这里按 UTC+8 日键自己判一次。
-      checkin: await checkinOf(),
+      checkin,
       callers: {
         keys: Array.isArray(callers?.keys) ? callers.keys.length : 0,
         groups: Array.isArray(callers?.groups) ? callers.groups.length : 0,
       },
-      usage: await collectUsage(today),
-      ledger: await collectLedger(),
-      // 积分收支（账本级，不是逐笔流水 —— 上游没有流水接口）
+      usage,
+      ledger,
       credits: collectCredits(balanceMap),
     }
   }

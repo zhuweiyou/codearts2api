@@ -30,7 +30,7 @@ function ChannelsView() {
 
 export default function ChannelsPage() {
   return (
-    <div className="c2a-view" id="admin-root" data-view="channels" role="tabpanel" aria-label="渠道管理">
+    <div className="c2a-view" id="admin-root" data-view="channels">
       <ChannelsView />
       <MobileProviderPicker />
       <ModelsPanelHost />
