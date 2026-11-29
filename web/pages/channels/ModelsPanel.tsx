@@ -56,7 +56,7 @@ async function request<T = any>(path: string, init: RequestInit = {}): Promise<T
   if (!r.ok) throw new Error((data && (data as any).error) || "HTTP " + r.status)
   return data as T
 }
-const getOverview = (id: string) => request("/" + encodeURIComponent(id))
+const getOverview = (id: string, signal?: AbortSignal) => request("/" + encodeURIComponent(id), { signal })
 const toggleModel = (provider: string, modelId: string, disabled: boolean) =>
   request("/" + encodeURIComponent(provider) + "/models/" + encodeURIComponent(modelId), {
     method: "PATCH",
@@ -76,7 +76,7 @@ function visibleModels(data: any, q: string, filter: string): any[] {
   })
 }
 
-export function ModelsPanel() {
+export function ModelsPanel({ active = true }: { active?: boolean }) {
   const [provider, setProvider] = useState<Provider | null>(() => currentProvider())
   const [data, setData] = useState<any>(null)
   const [open, setOpen] = useState(true)
@@ -85,7 +85,10 @@ export function ModelsPanel() {
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [err, setErr] = useState<string | null>(null)
   const providerIdRef = useRef<string>("")
+  const loadController = useRef<AbortController | null>(null)
+  const activeRef = useRef(active)
   providerIdRef.current = provider ? provider.id : ""
+  activeRef.current = active
 
   useEffect(() => {
     const sync = () => {
@@ -103,34 +106,40 @@ export function ModelsPanel() {
   }, [])
 
   const load = async (id: string) => {
+    if (!activeRef.current || providerIdRef.current !== id) return
+    loadController.current?.abort()
+    const controller = new AbortController()
+    loadController.current = controller
     try {
-      const res = await getOverview(id)
-      if (providerIdRef.current !== id) return
+      const res = await getOverview(id, controller.signal)
+      if (controller.signal.aborted || providerIdRef.current !== id) return
       setData(res)
       setErr(null)
     } catch (e: any) {
-      if (providerIdRef.current === id) setErr(String(e?.message ?? e))
+      if (!controller.signal.aborted && providerIdRef.current === id) setErr(String(e?.message ?? e))
     }
   }
 
   useEffect(() => {
-    if (!provider) return
+    loadController.current?.abort()
+    if (!provider || !active) return
     setData(null)
     setQ("")
     setFilter("all")
     load(provider.id)
+    return () => loadController.current?.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider?.id])
+  }, [provider?.id, active])
 
   useEffect(() => {
-    if (!provider) return
+    if (!provider || !active) return
     const id = provider.id
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") load(id)
     }, 30000)
     return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider?.id])
+  }, [provider?.id, active])
 
   if (!provider) return null
 
@@ -147,7 +156,7 @@ export function ModelsPanel() {
       await toggleModel(id, m.id, nextDisabled)
       await load(id)
     } catch (e: any) {
-      setErr(String(e?.message ?? e))
+      if (activeRef.current && providerIdRef.current === id) setErr(String(e?.message ?? e))
     } finally {
       setBusy((b) => {
         const n = { ...b }

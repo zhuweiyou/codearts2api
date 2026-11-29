@@ -21,6 +21,17 @@ function setup(overrides: Partial<Parameters<typeof DaysDropdown>[0]> = {}) {
   return props
 }
 
+test("日期触发器有标签，日期选项是原生键盘可操作按钮", () => {
+  const props = setup()
+  const trigger = screen.getByLabelText("日期（可多选，最多 31 天）")
+  assert.equal(trigger.getAttribute("aria-expanded"), "true")
+
+  const option = screen.getByRole("button", { name: /2026-11-16/ })
+  assert.equal(option.getAttribute("aria-pressed"), "false")
+  fireEvent.click(option)
+  assert.equal(props.toggleDay.mock.calls[0][0], "2026-11-16")
+})
+
 test("点击面板外部（document mousedown）→ 收起", () => {
   const props = setup()
   fireEvent.mouseDown(document.body)
@@ -36,7 +47,7 @@ test("点击面板内部 → 不收起", () => {
 
 test("点切换按钮 → setOpen(false)（当前 daysOpen=true）", () => {
   const props = setup()
-  fireEvent.click(screen.getByRole("button", { name: /未选择|默认今天|点击/ }))
+  fireEvent.click(screen.getByLabelText("日期（可多选，最多 31 天）"))
   assert.equal(props.setOpen.mock.calls.length, 1)
   assert.equal(props.setOpen.mock.calls[0][0], false)
 })

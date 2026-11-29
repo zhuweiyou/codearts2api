@@ -32,6 +32,22 @@ function setup(provider: string, sectionClass: string) {
   return document.querySelector<HTMLElement>("main > section")!
 }
 
+test("Tab 与面板语义匹配，并支持方向键切换", async () => {
+  setup("codearts", "dim-jh-accountSection")
+  const account = await screen.findByRole("tab", { name: "账号管理" })
+  const models = screen.getByRole("tab", { name: "可用模型" })
+
+  for (const tab of [account, models]) {
+    const panelId = tab.getAttribute("aria-controls")
+    assert.ok(panelId)
+    assert.equal(document.getElementById(panelId!)?.getAttribute("role"), "tabpanel")
+  }
+
+  fireEvent.keyDown(account, { key: "ArrowRight" })
+  assert.equal(models.getAttribute("aria-selected"), "true")
+  assert.equal(document.activeElement, models)
+})
+
 for (const [provider, sectionClass] of [
   ["codearts", "dim-jh-accountSection"],
   ["aggregate", "dim-jh-aggPanel"],

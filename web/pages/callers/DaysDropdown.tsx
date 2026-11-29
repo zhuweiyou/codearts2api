@@ -1,5 +1,5 @@
 import clsx from "clsx"
-import { useEffect, useRef } from "react"
+import { useEffect, useId, useRef } from "react"
 
 import { daysText, presetSet, sameSet, wd } from "../../utils/callers-format"
 import styles from "./DaysDropdown.module.less"
@@ -28,6 +28,7 @@ export function DaysDropdown({
   applyPreset: (kind: string) => void
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
+  const panelId = useId()
 
   // 点击面板外部即收起（不吞这次点击）；与旧外壳 handleDaysClick 行为一致。
   useEffect(() => {
@@ -41,13 +42,20 @@ export function DaysDropdown({
 
   return (
     <div className={clsx(styles.field, styles.fieldDays)} ref={wrapRef}>
-      <label>日期（可多选，最多 31 天）</label>
+      <label htmlFor={panelId}>日期（可多选，最多 31 天）</label>
       <div className={styles.dd} data-open={daysOpen ? "1" : "0"}>
-        <button type="button" className={styles.ddbtn} onClick={() => setOpen(!daysOpen)}>
+        <button
+          id={panelId}
+          type="button"
+          className={styles.ddbtn}
+          aria-expanded={daysOpen}
+          aria-controls={panelId + "-panel"}
+          onClick={() => setOpen(!daysOpen)}
+        >
           <span>{daysText(days)}</span>
           <span className={styles.ddarrow}>▾</span>
         </button>
-        <div className={styles.ddpanel} hidden={!daysOpen}>
+        <div id={panelId + "-panel"} className={styles.ddpanel} hidden={!daysOpen}>
           <div className={styles.ddpre}>
             {PRESETS.map(([kind, label]) => {
               // 没有可用的调用日志时，所有 preset 的集合都是空集；如果继续按
@@ -75,15 +83,17 @@ export function DaysDropdown({
               <div className={styles.ddempty}>还没有任何调用日志</div>
             ) : (
               availableDays.map((day) => (
-                <div
+                <button
                   key={day}
+                  type="button"
                   className={clsx(styles.ddrow, days.indexOf(day) >= 0 && styles.on)}
+                  aria-pressed={days.indexOf(day) >= 0}
                   onClick={() => toggleDay(day)}
                 >
-                  <span className={styles.ddbox} />
+                  <span className={styles.ddbox} aria-hidden="true" />
                   <span className={styles.ddlab}>{day}</span>
                   <span className={styles.ddw}>{wd(day)}</span>
-                </div>
+                </button>
               ))
             )}
           </div>

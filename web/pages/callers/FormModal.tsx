@@ -1,6 +1,6 @@
 import clsx from "clsx"
 import styles from "./FormModal.module.less"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 
 export interface FormField {
   key: string
@@ -35,6 +35,7 @@ export function FormModal({
   })
   const [err, setErr] = useState("")
   const [busy, setBusy] = useState(false)
+  const formId = useId()
   const firstRef = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null>(null)
   const downOnBackdrop = useRef(false)
 
@@ -66,7 +67,7 @@ export function FormModal({
 
   return (
     <div
-      className="dim-jh-modalOverlay"
+      className={styles.overlay}
       style={{ zIndex: 3200 }}
       onMouseDown={(e) => {
         downOnBackdrop.current = e.target === e.currentTarget
@@ -80,7 +81,8 @@ export function FormModal({
       <div
         role="dialog"
         aria-modal="true"
-        className={clsx("dim-jh-modal", styles.scope)}
+        aria-label={title}
+        className={styles.scope}
         data-scope="c2a"
         style={{ width: "min(520px,calc(100vw - 24px))" }}
         onKeyDown={(e) => {
@@ -91,56 +93,62 @@ export function FormModal({
           }
         }}
       >
-        <div className="dim-jh-modalHead">
-          <div className="dim-jh-modalTitle">
+        <div className={styles.head}>
+          <div className={styles.title}>
             <strong>{title}</strong>
           </div>
         </div>
-        <div className="dim-jh-modalBody">
+        <div className={styles.body}>
           <div className={styles.form}>
-            {fields.map((f, i) => (
-              <div key={f.key}>
-                <label>{f.label}</label>
-                {f.type === "textarea" ? (
-                  <textarea
-                    ref={i === 0 ? (firstRef as any) : undefined}
-                    rows={3}
-                    value={values[f.key] ?? ""}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                  />
-                ) : f.type === "select" ? (
-                  <select
-                    ref={i === 0 ? (firstRef as any) : undefined}
-                    value={values[f.key] ?? ""}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                  >
-                    {(f.options || []).map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    ref={i === 0 ? (firstRef as any) : undefined}
-                    type="text"
-                    value={values[f.key] ?? ""}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                  />
-                )}
-                {f.hint ? <div className={clsx(styles.muted, "c2a-text-2xs")}>{f.hint}</div> : null}
-              </div>
-            ))}
+            {fields.map((f, i) => {
+              const fieldId = `${formId}-${f.key}`
+              return (
+                <div key={f.key}>
+                  <label htmlFor={fieldId}>{f.label}</label>
+                  {f.type === "textarea" ? (
+                    <textarea
+                      id={fieldId}
+                      ref={i === 0 ? (firstRef as any) : undefined}
+                      rows={3}
+                      value={values[f.key] ?? ""}
+                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                    />
+                  ) : f.type === "select" ? (
+                    <select
+                      id={fieldId}
+                      ref={i === 0 ? (firstRef as any) : undefined}
+                      value={values[f.key] ?? ""}
+                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                    >
+                      {(f.options || []).map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={fieldId}
+                      ref={i === 0 ? (firstRef as any) : undefined}
+                      type="text"
+                      value={values[f.key] ?? ""}
+                      onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                    />
+                  )}
+                  {f.hint ? <div className={clsx(styles.muted, "c2a-text-2xs")}>{f.hint}</div> : null}
+                </div>
+              )
+            })}
             <div className={styles.err}>{err}</div>
           </div>
           <div className={styles.row}>
             <span className={styles.rowhint}>Esc 或「取消」关闭</span>
-            <button type="button" className="dim-jh-btn" onClick={onClose}>
+            <button type="button" className={styles.button} onClick={onClose}>
               取消
             </button>
             <button
               type="button"
-              className="dim-jh-btn"
+              className={styles.button}
               style={{
                 borderColor: "var(--dsw-alias-brand-primary,#1677ff)",
                 color: "var(--dsw-alias-brand-primary,#1677ff)",
