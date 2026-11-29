@@ -74,6 +74,7 @@ export function ModelsPanelHost() {
       panel.style.overflow = showTabs ? "hidden" : ""
       if (tabEl) tabEl.style.display = showTabs ? "" : "none"
       if (section) {
+        section.classList.add(styles.accountScroll)
         section.style.display = activeRef.current === "models" ? "none" : ""
         section.id = "c2a-channel-panel-account"
         section.setAttribute("role", "tabpanel")
@@ -126,7 +127,10 @@ export function ModelsPanelHost() {
     if (!panel) return
     const section = directProviderSection(panel)
     panel.style.overflow = section !== null ? "hidden" : ""
-    if (section) section.style.display = active === "models" ? "none" : ""
+    if (section) {
+      section.classList.add(styles.accountScroll)
+      section.style.display = active === "models" ? "none" : ""
+    }
     if (modelHost) modelHost.style.display = section !== null && active === "models" ? "" : "none"
   }, [active, modelHost])
 
