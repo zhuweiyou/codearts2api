@@ -36,8 +36,8 @@ importers:
         specifier: ^1.4.7
         version: 1.4.7
       dsh-providers-hub:
-        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#8c54446538d0e77c35cc0d8e0efa480286deacc0
-        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/8c54446538d0e77c35cc0d8e0efa480286deacc0(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
+        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#e9eec9e2a30371ba24d750486c3cdeeb2421a768
+        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/e9eec9e2a30371ba24d750486c3cdeeb2421a768(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -1526,8 +1526,8 @@ packages:
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/8c54446538d0e77c35cc0d8e0efa480286deacc0:
-    resolution: {gitHosted: true, integrity: sha512-DZvR58/bRA/9mEd9RDMUMqs0hKPiD6AC8jk/QKq0A3EfhLsAl0DWL+xoByFdeiBbCuRoqD1ocCQ9Snabgs3YCw==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/8c54446538d0e77c35cc0d8e0efa480286deacc0}
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/e9eec9e2a30371ba24d750486c3cdeeb2421a768:
+    resolution: {gitHosted: true, integrity: sha512-hIiCqDsGX7zrdh+Clgeen97WuyCwcrg/+9WHKECZiKe9Ui4vp23C98Lc4ozL4+PxU8hue6okAqjfQTNJSWIs+Q==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/e9eec9e2a30371ba24d750486c3cdeeb2421a768}
     version: 0.2.1-rc.5
     engines: {node: ^22.19.0 || >=24.0.0}
     peerDependencies:
@@ -3306,7 +3306,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/8c54446538d0e77c35cc0d8e0efa480286deacc0(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/e9eec9e2a30371ba24d750486c3cdeeb2421a768(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
     dependencies:
       '@deepseek-ai/cordis': 4.1.0
       '@deepseek-ai/cosmokit': 1.9.0
