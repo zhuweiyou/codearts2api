@@ -1,20 +1,17 @@
 name: Release tag
 
-# 每次 main 拿到新提交（合并 PR、或自动同步上游）就发一个小版本：
-# 计算 v0.1.<N+1>，给该提交打 tag 并推送 → 触发 publish-image.yml 构建版本镜像（0.1.N / 0.1）；
-# 然后创建一条 GitHub Release，**更新记录写在 Release 正文里**（由 --generate-notes
-# 从「上个 tag → 本次」的提交/PR 自动生成），不再需要手改 CHANGELOG.md。
+# 每次 main 拿到新提交（直接 push、PR 合并后的 push、或自动同步上游）就发一个小版本：
+# 计算 v0.1.<N+1>，给该提交打 tag，然后在同一个 Release workflow 内直接调用
+# publish-image.yml 构建版本镜像（0.1.N / 0.1 / latest 指向同一个 digest）；
+# 最后创建一条 GitHub Release，更新记录写在 Release 正文里。
 #
 # 两条来源：
-#   ① 合并 PR → 真实 push main → 本工作流被 on:push 触发；
+#   ① PR 合并 / 直接 push main → 本工作流被 on:push 触发；
 #   ② 自动同步上游（upgrade-upstream.yml）用的是 GITHUB_TOKEN push，
 #      **不会**触发 on:push 工作流，故由它在 push 之后用 workflow_call 显式调本工作流。
 #
-# ⚠️ 为什么打 tag 用 PAT（RELEASE_PAT）而不是 GITHUB_TOKEN：
-#    GitHub 安全限制 —— 用 GITHUB_TOKEN 推的 ref **不会**触发其它工作流，
-#    那样打出来的 tag 唤不醒 publish-image，版本镜像就不会产出。
-#    （与 upgrade-upstream.yml 里「GITHUB_TOKEN 推送不触发 push 工作流、改用
-#    workflow_call 桥接」是同一类坑。）
+# 镜像发布不再依赖 tag push 触发，而是由下面的 publish job 直接调用，避免
+# 「latest 构建和 tag 创建并行，latest 拿到上一个版本」的竞态。
 on:
   push:
     branches: [main]
@@ -31,6 +28,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 # 串行发版：两次合并几乎同时到达时，避免都读到同一个 last tag 而撞号。
 # （上游 LESSONS 记过 "two sessions tagged one commit twice" 的教训。）
@@ -71,13 +69,15 @@ jobs:
   tag:
     needs: test
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
-          # PAT：推 tag 要能触发 publish-image 工作流
+          # PAT：保持 tag 推送与 checkout 的写权限独立于 GITHUB_TOKEN
           token: ${{ secrets.RELEASE_PAT }}
 
       - name: Resolve target version
@@ -134,3 +134,16 @@ jobs:
             gh release create "$NEW" --title "$NEW" --verify-tag --notes-file /tmp/notes.md
             echo "Created GitHub Release $NEW"
           fi
+
+
+  # tag 创建成功后再构建镜像：latest / 版本 tag / sha 都指向同一个 digest。
+  publish:
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      ref: ${{ needs.tag.outputs.version }}
+      version: ${{ needs.tag.outputs.version }}
+      publish_latest: true

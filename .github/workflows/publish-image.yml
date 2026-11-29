@@ -1,19 +1,33 @@
 name: Publish image
 
 on:
-  push:
-    branches: ["**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref or commit to build
+        default: ""
+        type: string
+      version:
+        description: Version to bake (defaults to 0.0.0-dev.<sha>)
+        default: ""
+        type: string
+      publish_latest:
+        description: Also tag the built image as latest
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       ref:
         description: Git ref or commit to build
         default: ""
         type: string
+      version:
+        description: Version to bake; release workflows pass the Git tag
+        default: ""
+        type: string
       publish_latest:
-        description: Publish the selected commit as latest
+        description: Also tag the built image as latest
         default: false
         type: boolean
 
@@ -68,9 +82,6 @@ jobs:
   # 汇总成一个多架构 manifest list。这样最终 tag 才会同时指向 amd64 与 arm64。
   build:
     needs: test
-    if: >-
-      github.event_name != 'push' || github.ref_type == 'tag' ||
-      github.ref_name == github.event.repository.default_branch || inputs.ref != ''
     strategy:
       fail-fast: false
       matrix:
@@ -90,6 +101,8 @@ jobs:
     # 的 SHA，未必等于 inputs.ref 指定的升级提交，故必须由 checkout 后的 git 结果为准。
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+      minor: ${{ steps.version.outputs.minor }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -100,6 +113,23 @@ jobs:
       - name: Read source revision
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve application version
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${REQUESTED_VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            version="0.0.0-dev.$(git rev-parse --short=7 HEAD)"
+          fi
+          minor=""
+          if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
+            minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
 
       # 原生 runner 不需要 QEMU；buildx 只用来支持 push-by-digest 与 imagetools。
       - name: Set up Docker Buildx
@@ -112,13 +142,14 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: |
-            type=raw,value=latest,enable=${{ inputs.publish_latest || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.version.outputs.version }},enable=${{ inputs.publish_latest == true }}
+            type=raw,value=${{ steps.version.outputs.minor }},enable=${{ inputs.publish_latest == true }}
+            type=raw,value=latest,enable=${{ inputs.publish_latest == true }}
             type=raw,value=sha-${{ steps.source.outputs.sha }}
             type=ref,event=pr
           labels: |
             org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
@@ -135,7 +166,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          # PR：load 到本地用于冒烟、不推送；默认分支/tag：按 digest 推送。
+          # PR：load 到本地用于冒烟、不推送；发布调用：按 digest 推送。
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ github.event_name == 'pull_request' && steps.meta.outputs.tags || '' }}
           outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.IMAGE_NAME) || '' }}
@@ -223,9 +254,9 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: |
-            type=raw,value=latest,enable=${{ inputs.publish_latest || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ needs.build.outputs.version }},enable=${{ inputs.publish_latest == true }}
+            type=raw,value=${{ needs.build.outputs.minor }},enable=${{ inputs.publish_latest == true }}
+            type=raw,value=latest,enable=${{ inputs.publish_latest == true }}
             type=raw,value=sha-${{ needs.build.outputs.sha }}
             type=ref,event=pr
 
@@ -239,9 +270,16 @@ jobs:
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do
+            args+=("-t" "$tag")
+          done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          for file in /tmp/digests/*; do
+            [ -e "$file" ] || continue
+            args+=("$REGISTRY/$IMAGE_NAME@sha256:${file##*/}")
+          done
+          docker buildx imagetools create "${args[@]}"
 
       - name: Inspect image
         run: |
