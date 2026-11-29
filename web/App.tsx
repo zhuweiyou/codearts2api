@@ -171,7 +171,7 @@ export default function App() {
       <nav className="c2a-bottom-nav" aria-label="底部导航">
         {NAV.map((item) => (
           <NavLink key={item.id} className="c2a-bottom-nav-item" to={"/" + item.id}>
-            {item.label}
+            <span className="c2a-bottom-nav-label">{item.label}</span>
           </NavLink>
         ))}
       </nav>
