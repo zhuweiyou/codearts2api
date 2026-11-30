@@ -144,6 +144,10 @@ pnpm run format:check                          # = vp fmt --check .
 | `DSH_OPENAI_GATEWAY_PORT`    | `8326`            | 插件网关端口（只绑 `127.0.0.1`，见下）                                            |
 | `DSH_OPENAI_GATEWAY_ENABLED` | `1`               | 置 `0/false/off/no` 则**强制停用**网关（面板开关会显示被 env 阻止，且无法再打开） |
 | `DSH_OPENAI_GATEWAY_API_KEY` | 自动生成          | 网关 Bearer Key，优先于文件                                                       |
+| `C2A_NETWORK_CONFIG`         | `<home>/network.yaml` | 渠道级网络与代理配置文件路径（主推挂卷到 `/data/network.yaml`）               |
+| `C2A_PROXY_DEFAULT`          | 留空（直连）      | 全局默认代理（支持 `http`/`https`/`socks5`/`socks5h`/`direct`）                  |
+| `C2A_PROXY_<CHANNEL>`        | 留空（继承默认）  | 覆盖指定支持渠道的代理（如 `C2A_PROXY_GEMINI=socks5://192.168.1.10:7897`）        |
+| `C2A_NO_PROXY`               | 内置回环          | 额外直连例外（逗号分隔域名/后缀/IPv4 CIDR，内置回环始终生效）                     |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录
@@ -352,60 +356,36 @@ server {
 
 ### 出不去墙外服务（Gemini / 出口代理）
 
-`gemini`（Gemini Code Assist）是本项目里**必须过墙**的渠道：令牌端点
-（`oauth2.googleapis.com/token`）、userinfo、Cloud Code 的配额与推理端点
-（`cloudcode-pa.googleapis.com`）全部在墙外。
+`gemini`（Gemini Code Assist）是本项目里需要过墙访问 Google 的核心渠道：授权登录
+（`accounts.google.com`）、OAuth 换取/刷新 token（`oauth2.googleapis.com`）、用户信息
+（`www.googleapis.com`）与 Cloud Code 配额/项目/推理端点（`daily-cloudcode-pa*.googleapis.com`）
+全部在境外。
 
-**典型症状**：浏览器**能**打开授权页并点「同意」，回到 `/admin` 却一直失败、账号列表里
-始终没有这个号；或账号在，但积分和对话全部失败。这时**不要去查 `client_secret` 与
-`redirect_uri`** —— 这是代理问题。
+**根因与隔离原则**：Node 插件内建的 `undici` 默认不读系统代理，容器内直连通常报
+`UND_ERR_CONNECT_TIMEOUT` / `fetch failed`。同时**严禁在容器中使用全局 `HTTP_PROXY` /
+`HTTPS_PROXY` / `ALL_PROXY`**，否则会把国内渠道（如 `codearts`、`doubao`）一并拖入代理链路。
+插件与宿主采用按 `(channel, accountId)` 维度隔离的独立 HTTP 连接池架构：
 
-**根因**：浏览器读 **Windows 系统代理（WinINET）**，而插件跑在 Node 的 `fetch`
-（undici）上，它**既不读系统代理、也不读 `HTTP(S)_PROXY`**。所以「浏览器能用、程序不能用」
-是这个渠道最典型、也最容易误诊的形态。
-
-两种配法，**任选其一**（① 优先）：
-
-**① 给账号单独配出口代理（推荐）**
-
-在 `/admin` 的 Gemini 面板里点账号卡片上的「**代理**」→ 填地址
-（`http://127.0.0.1:7897` / `socks5://…` / 带认证的 `http://user:pass@host:port`）
-→「测试连接」→ 保存。要点：
-
-- 「测试连接」打的是 **Google 自己的端点**，不是通用的出口 IP 查询服务 —— 代理能通
-  `ip-api` 却被 Google 拒的情况很常见，用后者会产生**假阳性**。
-- 配好后该账号的**登录、续期、积分、对话**全部走这条出口，且每个账号可以配不同的代理。
-- ⚠️ **重新登录会继承代理**：`refresh_token` 失效时面板提示的标准动作是「删号重登」，而重登
-  会造一个**全新账号 id** —— 上游为此让新账号从**同类账号继承**代理。继承只在**恰好一个**
-  Gemini 账号配了代理时生效（多个时无法判断该用哪个，宁可直连也不猜错出口）。所以重登前
-  先确保只有一个号配着代理。
-- ⚠️ 它只作用于 Gemini，与 **OpenCode 的「代理」是两份独立配置**（两个按钮、两个池字段），
-  清掉其中一个不影响另一个。
-- ⚠️ 代理配置随账号条目存进 `jet-hub/state.json`，因此会随 `/admin` 的备份导出/导入一起往返。
-
-**② 启动前导出环境变量**
-
-```powershell
-# PowerShell
-$env:HTTPS_PROXY = 'http://127.0.0.1:7897'
-$env:HTTP_PROXY = 'http://127.0.0.1:7897'
-$env:NO_PROXY = 'localhost,127.0.0.1,::1'
-pnpm start
-```
-
-⚠️ **必须真的导出为环境变量**。只打开 Windows 设置里的「使用代理服务器」**对 Node 无效**
-—— 那正是「浏览器能用、程序不能用」的原因。
-
-⚠️ 与宿主 DSH 的差异（重要）：宿主 dsh 会在**第一个插件加载前**装全局代理分发器，
-因此导出 env 就能覆盖全部请求。**本项目不是 dsh 宿主**，没有那层分发器；
-只有 Node 24+ 带 `NODE_USE_ENV_PROXY=1` 时，内置 `fetch` 才读 `HTTPS_PROXY`。
-所以在本项目里 **② 依赖 Node 版本 + 该变量**，稳妥做法仍是 ①。
-
-**报错文案**：连不上时插件会明确提示「疑似需要代理」并带上根因码
-（如 `UND_ERR_CONNECT_TIMEOUT`），登录失败、续期失败、积分查询失败与对话失败四条腿
-给的是同一句指路文案，不再是裸 `fetch failed`。代理恢复后**无需重登**（凭据没被标失效，
-后台续期会在下一轮接上）。
-
+1. **三级继承与默认值（无同类账号借用兜底）**：**账号级** > **渠道级** > **全局级**。
+   - 全局级默认为空（直连）；渠道级与账号级默认留空并向上继承，全空时直连；
+   - 不再从池内其它已登录账号借用代理；首个海外账号在面板配好全局或渠道级代理即可直接完成登录。
+2. **三态语义与面板热更新**：支持在 `/admin` 面板进行全局级（渠道管理 → 设置 → 网络与代理，含影响面确认「保存（仅应用到未配置项）」与「保存并覆盖全部配置」）、渠道级（页头「渠道代理」，含「测试当前连接」与草稿「测试连接」）和账号级（账号卡片「代理」）可视化配置；修改后立即热生效（运行期换池通过 `close()` 等待在途流与长连接 SSE 自然排空，仅宿主卸载或临时探测保留超时兜底 `destroy()`），且优先级高于 `network.yaml` 与环境变量：
+   - 填写合法代理 URL（`http://` / `https://` / `socks5://` / `socks5h://`，支持 `user:pass@`）：走该代理；
+   - 填写 `direct`：强制直连，忽略上一级配置；
+   - 留空 / 清除覆盖：回到继承上一级默认（总览页有提示条，`/settings` 自动跳转至 `/channels?openSettings=network`）。
+3. **支持渠道边界**：本期支持独立连接池与三级代理的渠道仅限于
+   `gemini`、`opencode`、`minimaxintl`、`qoder`、`monkeycodeintl`、`workbuddy`、
+   `agnescodeintl`、`todayintl`、`magicrewintl` 共 9 个海外渠道（侧栏与账号卡实时标注当前模式及层级徽标）。国内渠道
+   （`codearts`、`doubao`、`qodercn`、`monkeycode`、`minimax`、`buddy`、
+   `agnescode`、`today`、`magicrew` 等）及未改造冷门渠道（如 `cline`、`trae`、`loomy` 等）
+   **保持固定直连且不继承全局代理**，若在配置中填写会打印明确 `WARN` 日志并忽略。
+4. **Docker 容器内配置代理注意事项（重点排查清单）**：
+   - **避开容器 `127.0.0.1` 回环陷阱**：bridge 模式下容器内的 `127.0.0.1` / `localhost` 指向容器自身而非宿主机。请填 Docker 网桥宿主机网关（如 `http://172.17.0.1:7890`）、在 Compose 配 `extra_hosts: ["host.docker.internal:host-gateway"]` 后填 `http://host.docker.internal:7890`，或局域网旁路由/代理机 IP；
+   - **代理客户端与防火墙放行**：Clash / v2rayN 等须开启「允许局域网连接（`allow-lan: true`）」，宿主机防火墙须放行 Docker 网段对代理端口的访问；若 NAS 主机（如群晖启用 Open vSwitch）下容器直访宿主机 LAN IP 丢包，改填 Docker 网桥网关（如 `172.17.0.1`）即可绕过；
+   - **生效时机差异**：管理面板保存即刻热生效；`/data/network.yaml` 改动需 `docker compose restart`；Compose 环境变量（`C2A_*`）改动必须 `docker compose up -d` 重建容器才会重新载入；
+   - **协议与端口建议**：Clash / mihomo 优先使用混合端口（Mixed Port），SOCKS5 代理优先用 `socks5h://`（远端 DNS 解析，防容器 DNS 污染），配好后直接在面板点「测试连接」验证。
+5. **启动期加载与内置例外**：`/data/network.yaml`（可用 `C2A_NETWORK_CONFIG` 覆盖）与 `C2A_*` 环境变量在进程启动时仅做语法/URL/CIDR/整数范围 fail-fast 校验（错误日志自动脱敏），**不做启动期连通性探测**避免代理晚启动导致容器循环重启。`127.0.0.1`、`localhost`、`::1` 始终内置直连；可通过 `defaults.noProxy` / `C2A_NO_PROXY` 追加内网 CIDR 或域名后缀；部署后可通过 `POST /api/jet-hub` 调用 `network.settings.*` 或 `network.probeExit`（探测目标固定为 `https://api.ipify.org?format=json`，禁止外部传入 `probeUrl`）分别验证代理出口与直连出口 IP。
+6. **MonkeyCode（`monkeycode` / `monkeycodeintl`）迁移说明**：旧版曾读取进程级 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`；现已彻底移除对该组全局变量的读取，且国内版 `monkeycode` 固定保持直连。原本依赖它们为国际版 MonkeyCode 配代理的部署请迁移至管理面板、`/data/network.yaml` 的 `channels.monkeycodeintl.proxy` 或 `C2A_PROXY_MONKEYCODEINTL`（及 `C2A_NO_PROXY`）。
 ### 图片输入
 
 - 只接受 **base64 内联的 `data:` URL**；外部 http(s) 链接**明确拒绝**（上游刻意的 SSRF

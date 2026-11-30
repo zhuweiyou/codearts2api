@@ -2,6 +2,7 @@
  * 总览视图 —— 主组件（数据在 hooks/useOverviewData，各分区在 ./sections，原子在 ./Card 等）。
  */
 import { useOverviewData } from "../../hooks/useOverviewData"
+import { NetworkProxyNotice } from "./NetworkProxyNotice"
 import {
   AccountsSection,
   AlertsSection,
@@ -85,6 +86,7 @@ export default function Overview({ active = true }: { active?: boolean }) {
           </div>
         </div>
         <div className={styles.body}>
+          <NetworkProxyNotice active={active} />
           {snapshot ? (
             <>
               <div className={styles.metrics}>
