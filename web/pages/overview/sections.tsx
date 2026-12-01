@@ -622,10 +622,12 @@ export function ModelsSection({ data }: { data: any }) {
 
 /* ── 自动签到 ─────────────────────────────────────────────────── */
 
-export function checkinTone(text: string): "ok" | "warn" | "bad" {
-  if (text.indexOf("已领") >= 0 || text.indexOf("已完成") >= 0 || text.indexOf("领取成功") >= 0) return "ok"
-  if (/不支持|手动|未开启|未开放|无资格|未开始|活动结束|暂不可领/.test(text)) return "warn"
-  return "bad"
+export function checkinTone(text: string): "ok" | "warn" | "bad" | "off" {
+  if (/失败|出错/.test(text)) return "bad"
+  if (/非今日轮次|未开启|未开放|无资格|未开始|活动结束|暂不可领/.test(text)) return "warn"
+  if (/已领|已完成|领取成功|^\s*\d+\s*个\s*\+/.test(text)) return "ok"
+  if (/无签到接口|不支持签到|需手动签到|自动签到已关闭|本轮已处理|无可领|没有需要领取/.test(text)) return "off"
+  return "warn"
 }
 
 export function CheckinSection({ data }: { data: any }) {
