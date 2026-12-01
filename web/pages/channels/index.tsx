@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 
 import { hostRpcCall } from "../../api/rpc"
 import { ensureUpstreamPage } from "../../api/upstream"
@@ -8,6 +9,7 @@ import { ModelsPanelHost } from "./ModelsPanelHost"
 function ChannelsView() {
   const [Page, setPage] = useState<React.ComponentType<any> | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
   useEffect(() => {
     let alive = true
     ensureUpstreamPage()
@@ -21,6 +23,13 @@ function ChannelsView() {
       alive = false
     }
   }, [])
+  useEffect(() => {
+    if (!Page || searchParams.get("openSettings") !== "network") return
+    window.dispatchEvent(new CustomEvent("dim-jh:open-settings", { detail: { section: "network" } }))
+    const next = new URLSearchParams(searchParams)
+    next.delete("openSettings")
+    setSearchParams(next, { replace: true })
+  }, [Page, searchParams, setSearchParams])
   if (error) {
     return <pre className="c2a-boot-error">管理界面加载失败：{error}</pre>
   }
@@ -30,7 +39,7 @@ function ChannelsView() {
 
 export default function ChannelsPage() {
   return (
-    <div className="c2a-view" id="admin-root" data-view="channels" role="tabpanel" aria-label="渠道管理">
+    <div className="c2a-view" id="admin-root" data-view="channels">
       <ChannelsView />
       <MobileProviderPicker />
       <ModelsPanelHost />

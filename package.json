@@ -1,6 +1,6 @@
 {
   "name": "codearts2api",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "description": "把 dsh-providers-hub 的 Jet Hub 多渠道管理 + OpenAI 网关搬到独立后端（不依赖 DSH 宿主）",
   "type": "module",
@@ -38,7 +38,7 @@
     "@deepseek-ai/dsh-credentials-local": "0.2.2-rc.1",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
     "cookie-parser": "^1.4.7",
-    "dsh-providers-hub": "git+https://github.com/iJetLi/dsh-providers-hub.git#0e4f6fa330c1099a71ea253a4cfb52aee788b5ec",
+    "dsh-providers-hub": "git+https://github.com/iJetLi/dsh-providers-hub.git#fcc3c13bdbd4a9a7c915e6e5edac0edcc82d48e5",
     "express": "^5.3.0"
   },
   "devDependencies": {

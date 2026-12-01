@@ -150,7 +150,7 @@ export default function Callers({ active = true }: { active?: boolean }) {
   const sub = d.data ? (d.data.keys || []).length + " 个 Key · " + (d.data.groups || []).length + " 个分组" : "加载中…"
 
   return (
-    <section className="c2a-view" id="c2a-view-callers" data-view="callers" role="tabpanel" aria-label="调用方">
+    <section className="c2a-view" id="c2a-view-callers" data-view="callers">
       <div className="c2a-page">
         <div className="c2a-page-head">
           <div>

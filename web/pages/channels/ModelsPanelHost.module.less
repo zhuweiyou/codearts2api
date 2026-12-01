@@ -64,3 +64,22 @@
   min-height: 0;
   overflow-y: auto;
 }
+
+/*
+ * 账号管理页整页滚动，而不是只让内部账号列表在一个很矮的容器里滚动。
+ * 上游默认把 .dim-jh-accountList 设成 flex:1 + overflow-y:auto；这里把
+ * .dim-jh-accountSection 变成滚动容器，并让内部列表恢复自然高度。
+ */
+.accountScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.accountScroll > :global(.dim-jh-accountList),
+.accountScroll > :global(.dim-jh-empty) {
+  flex: none;
+  min-height: 0;
+  overflow-y: visible;
+}

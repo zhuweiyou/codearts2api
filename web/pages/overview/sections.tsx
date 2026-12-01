@@ -34,6 +34,41 @@ export function GatewaySection({ data }: { data: any }) {
   )
 }
 
+/* ── 异常提醒 ─────────────────────────────────────────────────── */
+
+export function AlertsSection({ data }: { data: any }) {
+  const alerts: { tone: "bad" | "warn"; text: string }[] = []
+  const accounts = data.accounts || []
+  const expiry = data.credits?.expiry || {}
+  if (data.gateway && data.gateway.ok !== true && data.gateway.gateway?.enabled !== false)
+    alerts.push({ tone: "bad", text: "网关服务异常，请检查渠道管理与网关状态" })
+  const expiredAccounts = accounts.filter(
+    (a: any) => a.expiryText === "已过期" || (typeof a.expiresAt === "number" && a.expiresAt <= Date.now()),
+  ).length
+  if (expiredAccounts) alerts.push({ tone: "bad", text: expiredAccounts + " 个账号凭据已过期" })
+  const limitedAccounts = accounts.filter((a: any) => a.rateLimited > 0).length
+  if (limitedAccounts) alerts.push({ tone: "warn", text: limitedAccounts + " 个账号存在模型限流" })
+  const expiringPacks = expiry.d7?.length || 0
+  if (expiringPacks) alerts.push({ tone: "warn", text: expiringPacks + " 个积分包将在 7 天内到期" })
+  const expiredPacks = expiry.expired?.length || 0
+  if (expiredPacks) alerts.push({ tone: "bad", text: expiredPacks + " 个积分包已失效但仍有账面余额" })
+  if (data.checkin?.enabled && !data.checkin.ranToday) alerts.push({ tone: "warn", text: "自动签到今日尚未完成" })
+  if (!alerts.length) return null
+
+  return (
+    <Section title="需要关注">
+      <ul className={styles.alerts} role="list">
+        {alerts.map((alert) => (
+          <li key={alert.text} className={styles[alert.tone]}>
+            <span className={styles.dot} aria-hidden="true" />
+            {alert.text}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
 /* ── 今日用量 ─────────────────────────────────────────────────── */
 
 export function UsageSection({ data }: { data: any }) {
@@ -135,8 +170,10 @@ export function AccountsSection({ data }: { data: any }) {
     )
   }
   const byAcc: Record<string, any> = {}
+  const providerErrors: Record<string, string> = {}
   Object.keys(data.balances || {}).forEach((p) => {
     const pack = data.balances[p]
+    if (pack?.error) providerErrors[p] = String(pack.error)
     ;((pack && pack.accounts) || []).forEach((row: any) => {
       byAcc[row.accountId] = { ...row, provider: p }
     })
@@ -154,50 +191,14 @@ export function AccountsSection({ data }: { data: any }) {
               <th>凭据有效期</th>
               <th>限流</th>
               <th className={styles.num}>余额合计</th>
-              <th>积分包（缓存 5 分钟{cached}）</th>
+              <th>余额缓存</th>
             </tr>
           </thead>
           <tbody>
             {accounts.map((a: any) => {
               const bal = byAcc[a.id]
-              const pkgs = (bal && bal.balance && bal.balance.packages) || []
+              const balError = bal?.error || providerErrors[a.provider]
               const total = bal && bal.balance ? bal.balance.total : undefined
-              let balCell: React.ReactNode
-              if (bal && bal.error !== undefined) {
-                balCell = <span className={styles.err}>{bal.error}</span>
-              } else if (!bal) {
-                balCell = <span className={styles.muted}>—</span>
-              } else if (!pkgs.length) {
-                balCell = <span className={styles.muted}>无积分包</span>
-              } else {
-                balCell = pkgs.slice(0, 4).map((p: any, i: number) => {
-                  if (p.active === false) {
-                    return (
-                      <div key={i} className={styles.pkgName}>
-                        {p.name} <span className={styles.muted}>当前不可用</span>
-                      </div>
-                    )
-                  }
-                  const pct = p.total > 0 ? (p.remaining / p.total) * 100 : 0
-                  const tone = pct > 30 ? "" : pct > 10 ? "warn" : "bad"
-                  return (
-                    <div key={i} className={styles.pkg}>
-                      <div className={styles.pkgName}>
-                        {p.name}{" "}
-                        <span className={styles.muted}>
-                          {fmt(p.remaining)}/{fmt(p.total)}
-                        </span>
-                      </div>
-                      <div className={styles.bar}>
-                        <i
-                          className={clsx(tone ? styles[tone] : undefined)}
-                          style={{ width: Math.min(100, pct).toFixed(1) + "%" }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })
-              }
               let expCell: React.ReactNode
               if (a.expiresAt === undefined) {
                 expCell = <span className={styles.muted}>到期时间未知{a.refreshable ? "（可续期）" : ""}</span>
@@ -240,7 +241,9 @@ export function AccountsSection({ data }: { data: any }) {
                   <td className={styles.nowrap}>{expCell}</td>
                   <td>{rl}</td>
                   <td className={styles.num}>{total !== undefined ? <strong>{fmt(total)}</strong> : "—"}</td>
-                  <td>{balCell}</td>
+                  <td className={balError ? styles.err : styles.muted}>
+                    {balError ? balError : cached ? ago(new Date(data.balancesCachedAt).toISOString()) : "—"}
+                  </td>
                 </tr>
               )
             })}
