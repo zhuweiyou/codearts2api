@@ -113,6 +113,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Read source revision
         id: source
@@ -200,6 +201,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            CODEARTS2API_VERSION=${{ steps.version.outputs.version }}
           # PR：load 到本地用于冒烟、不推送；发布调用：按 digest 推送。
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ github.event_name == 'pull_request' && steps.meta.outputs.tags || '' }}
@@ -241,6 +244,12 @@ jobs:
           docker logs "smoke-${{ matrix.arch }}" || true
           docker rm -f "smoke-${{ matrix.arch }}" || true
           if [ "$ok" != "1" ]; then echo "::error::/healthz smoke failed"; exit 1; fi
+          expected='${{ steps.version.outputs.version }}'
+          actual=$(node -p "JSON.parse(require('node:fs').readFileSync('/tmp/hz', 'utf8')).version")
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::healthz version mismatch: expected $expected, got $actual"
+            exit 1
+          fi
           echo "healthz OK: $(cat /tmp/hz)"
 
       - name: Export digest
