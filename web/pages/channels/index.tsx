@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom"
 
 import { hostRpcCall } from "../../api/rpc"
 import { ensureUpstreamPage } from "../../api/upstream"
+import { DoubaoCookieGuide } from "./DoubaoCookieGuide"
 import { MobileProviderPicker } from "./MobileProviderPicker"
 import { ModelsPanelHost } from "./ModelsPanelHost"
 
@@ -41,6 +42,7 @@ export default function ChannelsPage() {
   return (
     <div className="c2a-view" id="admin-root" data-view="channels">
       <ChannelsView />
+      <DoubaoCookieGuide />
       <MobileProviderPicker />
       <ModelsPanelHost />
     </div>

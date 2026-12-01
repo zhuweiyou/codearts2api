@@ -1,0 +1,127 @@
+.guide {
+  --guide-accent: color-mix(in srgb, var(--c2a-brand) 78%, #000);
+  --guide-error: color-mix(in srgb, var(--c2a-err) 88%, #000);
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid var(--c2a-border);
+  border-radius: 12px;
+  background: var(--c2a-surface-2);
+  color: var(--c2a-text);
+}
+
+.intro {
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.step p {
+  margin: 2px 0 0;
+  color: var(--c2a-text-3);
+}
+
+.number {
+  display: inline-flex;
+  flex: 0 0 22px;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--guide-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.open,
+.paste {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 12px;
+  border: 1px solid var(--c2a-border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.open {
+  background: var(--c2a-surface);
+  color: var(--c2a-text);
+}
+
+.paste {
+  border-color: var(--guide-accent);
+  background: var(--guide-accent);
+  color: #fff;
+}
+
+.paste:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.open:focus-visible,
+.paste:focus-visible {
+  outline: 2px solid var(--c2a-brand);
+  outline-offset: 2px;
+}
+
+.ready,
+.error {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ready {
+  color: var(--c2a-ok);
+}
+
+.error {
+  color: var(--guide-error);
+}
+
+.tip {
+  margin-top: 10px;
+  color: var(--c2a-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}
