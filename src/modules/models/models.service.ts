@@ -39,6 +39,11 @@ function summarize(models: any[], accounts: any[], now: number) {
     return {
       id,
       name: String(m.name ?? m.id),
+      // ⚠️ 模型说明**照实透传**：会员 / 订阅专用模型的限制原因由上游写在这里
+      //    （例如「该模型仅限有效订阅用户使用」），面板据此标注「会员专享」。
+      //    `model.list` 不透出 `accessible` / `subscriptionPriority`，说明文字是
+      //    目前唯一能拿到限制原因的字段。
+      ...(typeof m.description === "string" && m.description.trim() ? { description: m.description } : {}),
       disabled: m.disabled === true,
       dead: m.dead === true,
       isFree: m.isFree === true || m.free === true,
