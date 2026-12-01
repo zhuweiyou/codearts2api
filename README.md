@@ -95,14 +95,14 @@ pnpm start       # 运行后端编译产物 dist-server/index.js
 
 ### 网络与代理（三级代理：账号 > 渠道 > 全局）
 
-针对 NAS Docker 等容器部署场景，本服务支持**按全局 / 渠道 / 账号三级配置并隔离连接池**：可以让 `gemini` 等境外渠道的登录授权、OAuth 换取/刷新 token、配额查询与模型推理全链路走代理，同时让 `codearts`、`doubao` 等国内渠道保持固定直连、互不干扰。服务**严格忽略**容器级 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`。
+针对 NAS Docker 等容器部署场景，本服务支持**按全局 / 渠道 / 账号三级配置并隔离连接池**：可以让 `gemini` 等境外渠道的登录授权、OAuth 换取/刷新 token、配额查询与模型推理全链路走代理，同时让 `codearts`、`doubao` 等国内渠道保持固定直连、互不干扰。服务**严禁也不读取**容器级 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` / `NODE_USE_ENV_PROXY`。
 
 - **三级继承与默认值**：`账号级 > 渠道级 > 全局级`。全局级默认为空（即默认直连）；渠道级与账号级默认留空并跟随上级配置，全空时直连；任意一级填 `direct`（不区分大小写）可强制直连并忽略上级配置。
 - **推荐方式一：在 `/admin` 管理面板可视化配置（改完即时生效，无需重启，且优先于文件/环境变量）**：
-  - **全局级（渠道管理 → 设置 → 网络与代理）**：填写全局代理 URL 与 `noProxy` 直连例外，支持「设为直连」「清空」与「测试连接」；保存时弹出影响面确认弹窗，提供 **「保存（仅应用到未配置项）」**（保留渠道/账号独立覆盖）与 **「保存并覆盖全部配置」**（原子清空全部渠道与账号的单独覆盖并统一跟随本次全局设置）。
+  - **全局级（渠道管理 → 设置 → 网络与代理）**：填写全局代理 URL 与 `noProxy` 直连例外，支持「设为直连」「清空」与「测试连接」；保存时弹出影响面确认弹窗，提供 **「保存（仅应用到未配置项）」**（保留渠道/账号独立覆盖）与 **「保存并覆盖全部配置」**（原子覆盖面板、文件及环境变量层的渠道与账号覆盖并统一跟随本次全局设置）。
   - **渠道级（海外渠道页头「渠道代理」）**：支持本地端口预设 / HTTP(S) / SOCKS5，「测试当前连接」（未编辑时实测当前生效链路）与草稿「测试连接」、「强制直连」和「清除渠道覆盖」。
-  - **账号级（账号卡片「代理」按钮）**：按账号单独覆盖出口或强制直连，修改后立即热更新（旧连接池优雅排空并于 30s 后兜底销毁）。
-  - **状态与层级徽标**：总览页顶部会提示当前全局代理/直连覆盖状态并可一键跳转至设置弹窗（直接访问 `/settings` 也会自动跳转到 `/channels?openSettings=network`）；渠道管理侧栏标签与账号卡片会实时标注当前代理连接模式及层级（`全局` / `渠道` / `直连`、`账号代理` / `渠道代理` / `全局代理` 等）。
+  - **账号级（账号卡片「代理」按钮）**：按账号单独覆盖出口或强制直连，修改后立即热更新（旧连接池等待在途请求/SSE 流自然排空并关闭，仅在宿主关闭/销毁或临时探测时设有限兜底超时）。
+  - **状态与层级徽标**：总览页顶部会在启用全局代理时提示当前全局代理状态并可一键跳转至设置弹窗（直接访问 `/settings` 也会自动跳转到 `/channels?openSettings=network`）；渠道管理侧栏标签与账号卡片会实时标注当前代理连接模式及层级（`全局` / `渠道` / `直连`、`账号代理` / `渠道代理` / `全局代理` 等）。
 - **方式二：挂载 `/data/network.yaml`（修改后执行 `docker compose restart` 生效）**：
 
 ```yaml
@@ -127,9 +127,9 @@ channels:
 ```
 
 - **方式三：环境变量配置**（`C2A_NETWORK_CONFIG`、`C2A_PROXY_DEFAULT`、`C2A_PROXY_GEMINI`、`C2A_NO_PROXY`、`C2A_HTTP_CONNECT_TIMEOUT_MS` 等；env 会覆盖同名 YAML 字段，但面板内保存的值优先级最高）。
-- **支持范围说明**：本期支持代理的海外渠道为 `gemini`、`opencode`、`minimaxintl`、`qoder`、`monkeycodeintl`、`workbuddy`、`agnescodeintl`、`todayintl`、`magicrewintl`；国内渠道（`codearts`、`doubao`、`qodercn`、`monkeycode`、`minimax`、`buddy`、`agnescode`、`today`、`magicrew` 等）及未改造冷门渠道保持固定直连且不会继承全局配置。
+- **支持范围说明**：本期支持代理的海外渠道为 `gemini`、`opencode`、`minimaxintl`、`qoder`、`monkeycodeintl`、`workbuddy`、`agnescodeintl`、`todayintl`、`magicrewintl`；国内渠道（`codearts`、`doubao`、`qodercn`、`monkeycode`、`minimax`、`buddy`、`agnescode`、`today`、`magicrew` 等）及未改造冷门渠道保持固定直连且不会继承全局配置。其中账号级面板「代理」按钮目前仅覆盖 `gemini`、`opencode`、`qoder`、`minimaxintl` 4 个渠道，其余支持渠道可通过 `network.yaml` / `C2A_PROXY_<CH>_ACCOUNT_<ID>` 配置。
 - **MonkeyCode 迁移提示（重要）**：旧版 `monkeycode` / `monkeycodeintl` 曾读取进程环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，现已彻底移除且国内版 `monkeycode` 固定直连；如需为国际版配代理，请改用管理面板、`/data/network.yaml` 的 `channels.monkeycodeintl.proxy` 或 `C2A_PROXY_MONKEYCODEINTL`。
-- **启动行为与自测**：启动期仅做 YAML/URL/CIDR 格式校验（fail-fast，报错日志自动掩码代理密码），不做代理连通性探测。部署后除面板内「测试连接」外，也可通过 `/api/jet-hub` 调用 `network.settings.*` 或 `network.probeExit`（探测目标固定为 `https://api.ipify.org?format=json`，禁止外部传 URL）核对出口 IP。
+- **启动行为与自测**：启动期仅做 YAML/URL/CIDR 格式校验（fail-fast，报错文案不回显原始代理输入并做凭据脱敏），不做代理连通性探测。部署后除面板内「测试连接」外，也可通过 `/api/jet-hub` 调用 `network.settings.*` 或 `network.probeExit`（探测目标固定为 `https://api.ipify.org?format=json`，禁止外部传 URL）核对出口 IP。
 
 #### Docker 容器内配置代理注意事项（重点）
 

@@ -363,7 +363,7 @@ server {
 
 **根因与隔离原则**：Node 插件内建的 `undici` 默认不读系统代理，容器内直连通常报
 `UND_ERR_CONNECT_TIMEOUT` / `fetch failed`。同时**严禁在容器中使用全局 `HTTP_PROXY` /
-`HTTPS_PROXY` / `ALL_PROXY`**，否则会把国内渠道（如 `codearts`、`doubao`）一并拖入代理链路。
+`HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` / `NODE_USE_ENV_PROXY`**，否则会把国内渠道（如 `codearts`、`doubao`）一并拖入代理链路。
 插件与宿主采用按 `(channel, accountId)` 维度隔离的独立 HTTP 连接池架构：
 
 1. **三级继承与默认值（无同类账号借用兜底）**：**账号级** > **渠道级** > **全局级**。
@@ -375,7 +375,7 @@ server {
    - 留空 / 清除覆盖：回到继承上一级默认（总览页有提示条，`/settings` 自动跳转至 `/channels?openSettings=network`）。
 3. **支持渠道边界**：本期支持独立连接池与三级代理的渠道仅限于
    `gemini`、`opencode`、`minimaxintl`、`qoder`、`monkeycodeintl`、`workbuddy`、
-   `agnescodeintl`、`todayintl`、`magicrewintl` 共 9 个海外渠道（侧栏与账号卡实时标注当前模式及层级徽标）。国内渠道
+   `agnescodeintl`、`todayintl`、`magicrewintl` 共 9 个海外渠道（侧栏与账号卡实时标注当前模式及层级徽标）。其中账号级面板「代理」按钮目前仅覆盖 `gemini`、`opencode`、`qoder`、`minimaxintl` 4 个渠道，其余支持渠道可通过 `network.yaml` / `C2A_PROXY_<CH>_ACCOUNT_<ID>` 配置。国内渠道
    （`codearts`、`doubao`、`qodercn`、`monkeycode`、`minimax`、`buddy`、
    `agnescode`、`today`、`magicrew` 等）及未改造冷门渠道（如 `cline`、`trae`、`loomy` 等）
    **保持固定直连且不继承全局代理**，若在配置中填写会打印明确 `WARN` 日志并忽略。
