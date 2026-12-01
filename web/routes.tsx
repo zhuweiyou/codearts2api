@@ -12,5 +12,6 @@ export const routes: RouteObject[] = [
   { path: "/overview", element: <OverviewPage /> },
   { path: "/channels", element: <ChannelsPage /> },
   { path: "/callers", element: <CallersPage /> },
+  { path: "/settings", element: <Navigate to="/channels?openSettings=network" replace /> },
   { path: "*", element: <Navigate to="/overview" replace /> },
 ]
