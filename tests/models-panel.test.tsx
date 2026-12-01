@@ -136,3 +136,68 @@ test("模型面板隐藏时不请求、不轮询，重新显示后恢复", async
   await act(async () => {})
   assert.equal(fetchMock.mock.calls.length, 3)
 })
+
+test("会员专享模型带原因备注，并可在「会员专享」筛选中单独列出", async () => {
+  const models = [
+    {
+      id: "qwen4-max",
+      name: "Qwen4-Max · 需订阅 · x0.71",
+      description: "限时四折\n该模型仅限有效订阅用户使用",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 1,
+      usableAccounts: 1,
+    },
+    {
+      id: "desc-only",
+      name: "desc-only",
+      description: "该模型仅限会员使用",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 1,
+      usableAccounts: 1,
+    },
+    {
+      id: "upgrade-hint",
+      name: "Qwen4-Max",
+      description: "因资源有限，暂时仅限 Lite, Pro, Pro+, Ultra, Express 用户使用，升级后即可解锁。",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 1,
+      usableAccounts: 1,
+    },
+    { id: "plain", name: "plain", state: "ok", disabled: false, enabledAccounts: 1, usableAccounts: 1 },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ models, counts: { total: 4, usable: 4, partial: 0, limited: 0, off: 0, dead: 0 } }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  const memberRow = view.container.querySelector('[data-model="qwen4-max"]')!
+  assert.equal(memberRow.getAttribute("data-member"), "true")
+  const badge = Array.from(memberRow.querySelectorAll("span")).find((el) => el.textContent === "会员专享")
+  assert.ok(badge)
+  assert.equal(badge.getAttribute("title"), "该模型仅限有效订阅用户使用")
+  assert.equal(view.container.querySelector('[data-model="desc-only"]')?.getAttribute("data-member"), "true")
+  const upgradeRow = view.container.querySelector('[data-model="upgrade-hint"]')!
+  assert.equal(upgradeRow.getAttribute("data-member"), "true")
+  const upgradeBadge = Array.from(upgradeRow.querySelectorAll("span")).find((el) => el.textContent === "会员专享")
+  assert.equal(
+    upgradeBadge?.getAttribute("title"),
+    "因资源有限，暂时仅限 Lite, Pro, Pro+, Ultra, Express 用户使用，升级后即可解锁。",
+  )
+  assert.equal(view.container.querySelector('[data-model="plain"]')?.getAttribute("data-member"), null)
+
+  fireEvent.click(view.getByRole("button", { name: /会员专享/ }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="qwen4-max"]'))
+  assert.ok(view.container.querySelector('[data-model="desc-only"]'))
+  assert.ok(view.container.querySelector('[data-model="upgrade-hint"]'))
+  assert.equal(view.container.querySelector('[data-model="plain"]'), null)
+})
