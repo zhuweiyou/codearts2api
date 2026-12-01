@@ -185,10 +185,6 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider?.id, active])
 
-  useEffect(() => {
-    if (filter === "member" && memberCount === 0) setFilter("all")
-  }, [filter, memberCount])
-
   if (!provider) return null
 
   const counts = (data && data.counts) || { total: 0, usable: 0, partial: 0, limited: 0, off: 0, dead: 0 }
@@ -217,7 +213,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   const tabs: { id: string; label: string; n: number }[] = [
     { id: "usable", label: "可用", n: counts.usable },
     { id: "limited", label: "限流", n: counts.limited + counts.partial },
-    ...(memberCount > 0 ? [{ id: "member", label: "会员专享", n: memberCount }] : []),
+    { id: "member", label: "会员专享", n: memberCount },
     { id: "off", label: "已关闭", n: counts.off + counts.dead },
     { id: "all", label: "全部", n: counts.total },
   ]
@@ -288,7 +284,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
             {!data ? (
               <div className={styles.empty}>加载中…</div>
             ) : rows.length === 0 ? (
-              <div className={styles.empty}>没有匹配的模型</div>
+              <div className={styles.empty}>{filter === "member" ? "该通道暂无会员专享模型" : "没有匹配的模型"}</div>
             ) : (
               rows.map((m: any) => {
                 const key = provider.id + "\u0000" + m.id

@@ -266,7 +266,20 @@ test("会员识别排除否定与营销文案，覆盖 AgnesCode 与名称后缀
   assert.equal(view.container.querySelector('[data-model="name-only"]'), null)
 })
 
-test("会员页签选中后数据刷新为 0 条时自动回落到全部", async () => {
+test("无会员模型的通道也固定显示「会员专享」筛选入口", async () => {
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  const memberTab = view.getByRole("button", { name: /会员专享/ })
+  assert.match(memberTab.textContent || "", /0/)
+  fireEvent.click(memberTab)
+  await act(async () => {})
+
+  assert.equal(memberTab.getAttribute("aria-pressed"), "true")
+  assert.ok(view.getByText("该通道暂无会员专享模型"))
+})
+
+test("会员页签选中后数据刷新为 0 条时保持筛选并显示空状态", async () => {
   const memberData = {
     models: [{ id: "member-model", name: "Member · 需订阅", state: "ok", disabled: false }],
     counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
@@ -291,7 +304,9 @@ test("会员页签选中后数据刷新为 0 条时自动回落到全部", async
     await vi.advanceTimersByTimeAsync(30000)
   })
 
-  assert.equal(view.queryByRole("button", { name: /会员专享/ }), null)
-  assert.ok(view.container.querySelector('[data-model="plain-model"]'))
+  const memberTab = view.getByRole("button", { name: /会员专享/ })
+  assert.equal(memberTab.getAttribute("aria-pressed"), "true")
+  assert.ok(view.getByText("该通道暂无会员专享模型"))
+  assert.equal(view.container.querySelector('[data-model="plain-model"]'), null)
   assert.equal(view.container.querySelector('[data-model="member-model"]'), null)
 })
