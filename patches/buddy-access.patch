@@ -16,20 +16,23 @@
              ...contextWindow !== undefined ? { contextWindow } : {},
              ...maxOutputTokens !== undefined ? { maxTokens: maxOutputTokens } : {},
              // ⚠️ 兜底表**没有** promos ⇒ 离线路径不写徽标（与「上游没有活动」同形，如实；
-@@ -4419,6 +4421,17 @@
+@@ -4419,6 +4421,20 @@
      const suffix = displaySuffix(model, all);
      return suffix.length > 0 ? `${model.name} · ${suffix}` : model.name;
  }
 +function buddyAccessHint(model) {
++    const labels = new Set();
 +    for (const promotion of model.promos ?? []) {
 +        if (promotion.source !== 'tier')
 +            continue;
 +        const label = promotion.badge.label;
 +        if (label === undefined || /\bfree\b|免费/i.test(label))
 +            continue;
-+        return `该模型仅限 ${label} 套餐会员使用`;
++        labels.add(label);
 +    }
-+    return undefined;
++    if (labels.size === 0)
++        return undefined;
++    return `该模型仅限 ${[...labels].sort().join(' / ')} 套餐会员使用`;
 +}
  /** 组装展示名的后缀部分：倍率 + 同名变体标记。 */
  function displaySuffix(model, all) {
