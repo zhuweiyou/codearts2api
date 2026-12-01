@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -27,6 +28,15 @@ async function fixture() {
   return { root, appRoot, home }
 }
 
+async function stageUpstream(staging: string) {
+  const packageDir = join(staging, "node_modules", "dsh-providers-hub")
+  await mkdir(join(packageDir, "lib", "client"), { recursive: true })
+  await writeFile(join(packageDir, "package.json"), '{"name":"dsh-providers-hub"}\n')
+  for (const file of ["lib/index.js", "lib/provider-registry.js", "lib/client/jet-hub.js"]) {
+    await writeFile(join(packageDir, file), "export {}\n")
+  }
+}
+
 function release(tag = "v0.1.17") {
   return {
     tag_name: tag,
@@ -40,7 +50,9 @@ function release(tag = "v0.1.17") {
 }
 
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.all(
+    dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })),
+  )
 })
 
 describe("update service", () => {
@@ -94,6 +106,7 @@ describe("update service", () => {
             join(args.at(-1)!, "pnpm-lock.yaml"),
             "packages:\n  upstream:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/abc}\n",
           )
+          await stageUpstream(args.at(-1)!)
         }
         if (command === "/usr/local/libexec/codearts2api-update-apply") {
           const job = JSON.parse(await readFile(join(home, "update-job.json"), "utf8"))
@@ -156,6 +169,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         if (args[0] === "/usr/local/libexec/codearts2api-update-apply") hookStdio = options.stdio
         return { stdout: "", stderr: "" }
@@ -180,6 +194,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         if (command === "/usr/local/libexec/codearts2api-update-apply") {
           await writeFile(
@@ -220,6 +235,7 @@ describe("update service", () => {
             join(staged, "pnpm-lock.yaml"),
             "packages:\n  upstream:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/abc}\n",
           )
+          await stageUpstream(staged)
           await execFileAsync("git", ["init", "--quiet"], { cwd: staged })
           await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: staged })
           await execFileAsync("git", ["config", "user.name", "Test"], { cwd: staged })
@@ -254,6 +270,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         return { stdout: "", stderr: "" }
       },
@@ -277,6 +294,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         if (args[0] === "install") await new Promise<void>((resolve) => (releaseInstall = resolve))
         return { stdout: "", stderr: "" }
@@ -325,6 +343,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         if (args[0] === "install") await new Promise<void>((resolve) => (releaseInstall = resolve))
         return { stdout: "", stderr: "" }
@@ -408,6 +427,7 @@ describe("update service", () => {
           staged = args.at(-1)!
           await mkdir(staged, { recursive: true })
           await writeFile(join(staged, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(staged)
         }
         if (args[0] === "run") throw new Error("build failed")
         return { stdout: "", stderr: "" }
@@ -417,6 +437,85 @@ describe("update service", () => {
     await service.check()
     const state = await service.apply()
     expect(state.phase).toBe("failed")
+    expect(await readdir(join(home, "updates"))).toEqual([])
+  })
+
+  test("rebuilds missing upstream git-dependency outputs before building", async () => {
+    const { appRoot, home } = await fixture()
+    let staged = ""
+    let rebuilt = false
+    const fallbackDirs: string[] = []
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (command, args, options) => {
+        if (args[0] === "clone") {
+          staged = args.at(-1)!
+          await mkdir(staged, { recursive: true })
+          await writeFile(join(staged, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          const packageDir = join(staged, "node_modules", "dsh-providers-hub")
+          await mkdir(join(packageDir, "src"), { recursive: true })
+          await writeFile(join(packageDir, "package.json"), '{"name":"dsh-providers-hub"}\n')
+          await writeFile(join(packageDir, "src/index.ts"), "export {}\n")
+        }
+        if (command === "pnpm" && args[0] === "install" && options.cwd !== staged) {
+          const source = options.cwd!
+          fallbackDirs.push(source)
+          await mkdir(join(source, "lib", "client"), { recursive: true })
+          for (const file of ["lib/index.js", "lib/provider-registry.js", "lib/client/jet-hub.js"]) {
+            await writeFile(join(source, file), "export {}\n")
+          }
+          rebuilt = true
+        }
+        if (command === "pnpm" && args[0] === "run" && args[1] === "build") {
+          rebuilt = existsSync(join(staged, "node_modules", "dsh-providers-hub", "lib", "provider-registry.js"))
+        }
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("ready")
+    expect(rebuilt).toBe(true)
+    expect(fallbackDirs).toHaveLength(1)
+    expect(fallbackDirs[0]).not.toBe(staged)
+    expect(await readdir(join(home, "updates"))).toEqual([staged.split(/[\\/]/).at(-1)])
+  })
+
+  test("fails clearly when the upstream dependency cannot produce build outputs", async () => {
+    const { appRoot, home } = await fixture()
+    let prepared = false
+    let built = false
+    const service = createUpdateService({
+      appRoot,
+      home,
+      currentVersion: "0.1.16",
+      fetchImpl: async () => new Response(JSON.stringify(release()), { status: 200 }),
+      run: async (command, args) => {
+        if (args[0] === "clone") {
+          await mkdir(args.at(-1)!, { recursive: true })
+          await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          const packageDir = join(args.at(-1)!, "node_modules", "dsh-providers-hub")
+          await mkdir(join(packageDir, "src"), { recursive: true })
+          await writeFile(join(packageDir, "package.json"), '{"name":"dsh-providers-hub"}\n')
+          await writeFile(join(packageDir, "src/index.ts"), "export {}\n")
+        }
+        if (command === "pnpm" && args[0] === "run" && args[1] === "prepare") prepared = true
+        if (command === "pnpm" && args[0] === "run" && args[1] === "build") built = true
+        return { stdout: "", stderr: "" }
+      },
+    })
+
+    await service.check()
+    const state = await service.apply()
+    expect(state.phase).toBe("failed")
+    expect(state.error).toContain("dsh-providers-hub")
+    expect(state.error).toContain("构建产物")
+    expect(prepared).toBe(true)
+    expect(built).toBe(false)
     expect(await readdir(join(home, "updates"))).toEqual([])
   })
 
@@ -431,6 +530,7 @@ describe("update service", () => {
         if (args[0] === "clone") {
           await mkdir(args.at(-1)!, { recursive: true })
           await writeFile(join(args.at(-1)!, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+          await stageUpstream(args.at(-1)!)
         }
         if (args[0] === "run") throw new Error("build failed")
         return { stdout: "", stderr: "" }

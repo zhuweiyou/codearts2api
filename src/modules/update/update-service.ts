@@ -1,8 +1,8 @@
 import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { basename, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { DatabaseSync } from "node:sqlite"
 
@@ -73,6 +73,54 @@ function errorText(error: unknown): string {
     return stderr || error.message
   }
   return String(error)
+}
+
+const UPSTREAM_PACKAGE = "dsh-providers-hub"
+const UPSTREAM_BUILD_OUTPUTS = ["lib/index.js", "lib/provider-registry.js", "lib/client/jet-hub.js"]
+
+function missingUpstreamOutputs(packageDir: string): string[] {
+  return UPSTREAM_BUILD_OUTPUTS.filter((file) => !existsSync(join(packageDir, file)))
+}
+
+// pnpm 的 frozen install 可能跳过 git 依赖的 prepare，导致 lib/ 为空；此时在独立副本里
+// 重新安装并执行 prepare，再把 lib/ 拷回，避免直接构建时才发现模块缺失。
+async function ensureUpstreamBuilt(stagingPath: string, home: string, env: NodeJS.ProcessEnv, run: Run): Promise<void> {
+  const packageDir = join(stagingPath, "node_modules", UPSTREAM_PACKAGE)
+  const missing = missingUpstreamOutputs(packageDir)
+  if (missing.length === 0) return
+  if (!existsSync(join(packageDir, "package.json"))) {
+    throw new Error(`依赖 ${UPSTREAM_PACKAGE} 未安装，缺少 ${missing.join("、")}`)
+  }
+
+  const updatesDir = join(home, "updates")
+  await mkdir(updatesDir, { recursive: true })
+  const buildRoot = await mkdtemp(join(updatesDir, ".upstream-build-"))
+  const sourceDir = join(buildRoot, "source")
+  try {
+    await cp(packageDir, sourceDir, {
+      recursive: true,
+      dereference: true,
+      filter: (source) => !["node_modules", ".git"].includes(basename(source)),
+    })
+    await run("pnpm", ["install"], { cwd: sourceDir, env })
+    if (missingUpstreamOutputs(sourceDir).length > 0) {
+      await run("pnpm", ["run", "prepare"], { cwd: sourceDir, env })
+    }
+    const stillMissing = missingUpstreamOutputs(sourceDir)
+    if (stillMissing.length > 0) {
+      throw new Error(`依赖 ${UPSTREAM_PACKAGE} 重建后仍缺少构建产物：${stillMissing.join("、")}`)
+    }
+    const targetLib = join(packageDir, "lib")
+    await rm(targetLib, { recursive: true, force: true })
+    await cp(join(sourceDir, "lib"), targetLib, { recursive: true })
+  } finally {
+    await rm(buildRoot, { recursive: true, force: true }).catch(() => {})
+  }
+
+  const afterCopy = missingUpstreamOutputs(packageDir)
+  if (afterCopy.length > 0) {
+    throw new Error(`依赖 ${UPSTREAM_PACKAGE} 构建产物拷贝失败：${afterCopy.join("、")}`)
+  }
 }
 
 export function createUpdateService(options: UpdateOptions) {
@@ -335,6 +383,7 @@ export function createUpdateService(options: UpdateOptions) {
       const lockfilePath = join(stagingPath, "pnpm-lock.yaml")
       await writeFile(lockfilePath, proxyGithubTarballs(config.proxy, await readFile(lockfilePath, "utf8")))
       await run("pnpm", ["install", "--frozen-lockfile"], { cwd: stagingPath, env })
+      await ensureUpstreamBuilt(stagingPath, home, env, run)
       await run("pnpm", ["run", "build"], { cwd: stagingPath, env })
 
       const job = {
