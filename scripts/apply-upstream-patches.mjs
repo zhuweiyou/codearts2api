@@ -7,10 +7,11 @@ const packageDir = fileURLToPath(new URL("../node_modules/dsh-providers-hub/", i
 const patches = [
   ["trae-access.patch", "TRAE"],
   ["buddy-access.patch", "Buddy / WorkBuddy"],
+  ["model-visibility.patch", "模型可见性"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {
-  throw new Error("dsh-providers-hub 未安装，无法应用会员模型补丁")
+  throw new Error("dsh-providers-hub 未安装，无法应用上游补丁")
 }
 
 function gitApply(patch, args) {
@@ -23,13 +24,13 @@ for (const [filename, label] of patches) {
   if (check.status !== 0) {
     const applied = gitApply(patch, ["--reverse", "--check"])
     if (applied.status === 0) {
-      console.log(`[patches] ${label} 会员模型补丁已应用`)
+      console.log(`[patches] ${label} 上游补丁已应用`)
     } else {
-      throw new Error(`${label} 会员模型补丁无法应用：${(check.stderr || check.stdout).trim()}`)
+      throw new Error(`${label} 上游补丁无法应用：${(check.stderr || check.stdout).trim()}`)
     }
   } else {
     const result = gitApply(patch, ["--whitespace=error-all"])
-    if (result.status !== 0) throw new Error(`${label} 会员模型补丁应用失败：${result.stderr || result.stdout}`)
-    console.log(`[patches] 已应用 ${label} 会员模型补丁`)
+    if (result.status !== 0) throw new Error(`${label} 上游补丁应用失败：${result.stderr || result.stdout}`)
+    console.log(`[patches] 已应用 ${label} 上游补丁`)
   }
 }

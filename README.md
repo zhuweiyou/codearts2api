@@ -287,7 +287,8 @@ Hook 会先进入独立 systemd scope，避免停止业务服务时把自己一�
 登录 `/admin` → 页头「网关」按钮 → 拿实际地址、API Key 与模型清单。客户端把 `base_url`
 指向网关、`api_key` 填网关 Key。模型 ID 形如 `provider/模型名`（如
 `codearts/deepseek-v4.1-flash`），**必须带渠道前缀**，可用模型以 `GET /v1/models` 为准。
-支持 SSE 流式与 base64 内联图片输入。
+`GET /v1/models` 只返回至少有一个启用且凭据可解析的账号的渠道；全部账号停用或未添加账号的渠道不会列出，
+但模型暂时限流不会影响目录可见性。聚合路由在至少一个真实渠道可用时保留。支持 SSE 流式与 base64 内联图片输入。
 
 ### 聚合路由
 

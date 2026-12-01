@@ -3,7 +3,12 @@ import { Readable } from "node:stream"
 
 import { READONLY_V1_PATHS } from "../../core/upstream.ts"
 import { sendAdminJson } from "../../http/security.ts"
-import { createGatewayTargetResolver } from "./gateway.service.ts"
+import {
+  createGatewayTargetResolver,
+  filterGatewayModels,
+  providerIds,
+  readModelVisibility,
+} from "./gateway.service.ts"
 
 const HOP_BY_HOP = new Set([
   "host",
@@ -73,10 +78,13 @@ export function createGatewayController({ host, callerGate, logger, upstreamTime
       return
     }
 
-    if (callerGate && gateEntry && url.pathname === "/v1/models" && upstream.ok) {
+    if (url.pathname === "/v1/models" && upstream.ok) {
       try {
-        const payload = await upstream.json()
-        callerGate.sendJson(response, 200, callerGate.filterModels(payload, gateEntry))
+        const payload = await upstream.clone().json()
+        const visibility = await readModelVisibility(host, providerIds(host))
+        const filtered = filterGatewayModels(payload, visibility)
+        if (callerGate && gateEntry) callerGate.sendJson(response, 200, callerGate.filterModels(filtered, gateEntry))
+        else sendAdminJson(response, 200, filtered)
         return
       } catch {
         /* 解析失败就退回原始流 */

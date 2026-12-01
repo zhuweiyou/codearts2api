@@ -1,0 +1,36 @@
+--- a/lib/jet-hub-rpc.js
++++ b/lib/jet-hub-rpc.js
+@@ -11380,6 +11380,33 @@
+                 return { ok: true, value };
+             }
+             // ── 本机 OpenAI 网关（`src/openai-gateway/`）──
++            case 'gateway.modelVisibility': {
++                const requested = payload?.providers;
++                if (!Array.isArray(requested) || requested.some((id) => typeof id !== 'string' || id.length === 0)) {
++                    return { ok: false, error: { code: 'bad-request', message: 'providers 必须是非空字符串数组' } };
++                }
++                const providers = [...new Set(requested)];
++                let knownProviders = null;
++                try {
++                    const listed = llmServiceOf(ctx)?.listProviders?.();
++                    if (Array.isArray(listed))
++                        knownProviders = new Set(listed.map((entry) => entry.id));
++                }
++                catch {
++                    /* 注册表不可读时保守保留 */
++                }
++                const visibility = await Promise.all(providers.map(async (provider) => {
++                    if (knownProviders !== null && !knownProviders.has(provider))
++                        return { provider, visible: true };
++                    try {
++                        return { provider, visible: await pool.hasEnabledLoggedInAccount(provider) };
++                    }
++                    catch {
++                        return { provider, visible: true };
++                    }
++                }));
++                return { ok: true, value: { visibility } };
++            }
+             case 'gateway.getEnabled': {
+                 // ⚠️ **每个字段独立降级**：这里是设置页唯一的网关状态来源，任何一个附属
+                 // 字段采集失败都不该让**整个面板变空白**（开关、地址、密钥全看不到），
