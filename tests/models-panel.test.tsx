@@ -166,13 +166,22 @@ test("会员专享模型带原因备注，并可在「会员专享」筛选中�
       enabledAccounts: 1,
       usableAccounts: 1,
     },
+    {
+      id: "buddy-pro",
+      name: "GPT-6 Astra · Pro Only",
+      description: "该模型仅限 Pro Only 套餐会员使用",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 1,
+      usableAccounts: 1,
+    },
     { id: "plain", name: "plain", state: "ok", disabled: false, enabledAccounts: 1, usableAccounts: 1 },
   ]
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({
       ok: true,
-      json: async () => ({ models, counts: { total: 4, usable: 4, partial: 0, limited: 0, off: 0, dead: 0 } }),
+      json: async () => ({ models, counts: { total: 5, usable: 5, partial: 0, limited: 0, off: 0, dead: 0 } }),
     })),
   )
 
@@ -192,6 +201,7 @@ test("会员专享模型带原因备注，并可在「会员专享」筛选中�
     upgradeBadge?.getAttribute("title"),
     "因资源有限，暂时仅限 Lite, Pro, Pro+, Ultra, Express 用户使用，升级后即可解锁。",
   )
+  assert.equal(view.container.querySelector('[data-model="buddy-pro"]')?.getAttribute("data-member"), "true")
   assert.equal(view.container.querySelector('[data-model="plain"]')?.getAttribute("data-member"), null)
 
   fireEvent.click(view.getByRole("button", { name: /会员专享/ }))
@@ -199,6 +209,7 @@ test("会员专享模型带原因备注，并可在「会员专享」筛选中�
   assert.ok(view.container.querySelector('[data-model="qwen4-max"]'))
   assert.ok(view.container.querySelector('[data-model="desc-only"]'))
   assert.ok(view.container.querySelector('[data-model="upgrade-hint"]'))
+  assert.ok(view.container.querySelector('[data-model="buddy-pro"]'))
   assert.equal(view.container.querySelector('[data-model="plain"]'), null)
 })
 
