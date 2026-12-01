@@ -5,6 +5,9 @@
 
 ## 快速规则（先看这里）
 
+- **开发前先拉取最新仓库**：每次开发新功能或修复 bug 之前，都要先从
+  `https://github.com/zhuweiyou/codearts2api` 拉取最新代码（`git fetch origin` 后更新本地分支，
+  注意保留本地未提交的改动），确保基于最新代码开始工作。
 - **运行环境**：Node.js `^22.19.0 || ^24.11.0 || >=26.0.0`（与 vite-plus 等依赖 engines 取交集；建议 24 LTS ≥24.11）；包管理器用 **pnpm 11**
   （`corepack enable` 即可，仓库含 `pnpm-lock.yaml`）。⚠️ **不要用 npm 安装**：上游
   `dsh-providers-hub` 是 git 依赖、自带 pnpm-lock 锁定 `@deepseek-ai/dsh-*`；npm 不读上游
