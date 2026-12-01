@@ -40,19 +40,39 @@ function stateText(m: any): string {
  * `subscriptionPriority`），因此只能按上游自己拼进名字或说明里的文案识别：
  * - LobsterAI 在模型名后拼 `· 需订阅`，并在 `description` 里带整句限制原因
  *   （如「该模型仅限有效订阅用户使用」）；
+ * - AgnesCode 的 `description` 为「需要 Pro / Ultra 订阅；免费档请求会被上游 403」；
  * - 其它渠道若也下发同类文案（会员专享 / 升级解锁等），一并识别。
+ *
+ * 不能直接用宽泛关键词：`无需订阅`、`非会员可原价使用`、`升级客户端解锁新功能`
+ * 都会造成误标。因此先排除否定/营销语义，再只匹配明确的限制模板。
  */
-const MEMBER_HINT_RE =
-  /需订阅|需会员|会员专享|会员专用|会员限定|订阅专享|订阅专用|开通[^。；\n]{0,6}(?:会员|订阅)|仅限[^。；\n]{0,24}(?:会员|订阅)|升级[^。；\n]{0,8}解锁|members?\s*only|requires?\s+(?:a\s+)?(?:paid\s+)?subscription/i
+const MEMBER_NEGATIVE_RE =
+  /无需|不需|不需要|非会员|折扣|优惠|原价|\d+(?:\.\d+)?\s*折|does\s+not\s+require|no\s+subscription|not\s+require/i
+const MEMBER_HINT_PATTERNS: RegExp[] = [
+  /(?:^|·)\s*需(?:订阅|会员)(?:\s*·|$)/,
+  /会员(?:专享|专用|限定)/,
+  /订阅(?:专享|专用)/,
+  /该模型仅限(?:有效)?(?:会员|订阅)(?:用户)?使用/,
+  /仅限[^。；\n]{0,24}(?:会员|订阅)(?:用户)?(?:使用|可用)?/,
+  /需要[^。；\n]{0,24}(?:会员|订阅)/,
+  /members?\s*only/i,
+  /requires?\s+(?:a\s+)?(?:paid\s+)?subscription/i,
+]
+const PLAN_UPGRADE_RE = /(?:Lite|Pro\+?|Ultra|Express)/i
+const UPGRADE_UNLOCK_RE = /升级[^。；\n]{0,10}解锁/
 /** 会员 / 订阅专用模型的原因文案；`null` = 未识别为会员专用。 */
 function memberHintOf(m: any): string | null {
   const description = typeof m?.description === "string" ? m.description : ""
   for (const line of description.split(/\r?\n/)) {
     const text = line.trim()
-    if (text.length > 0 && MEMBER_HINT_RE.test(text)) return text
+    if (!text || MEMBER_NEGATIVE_RE.test(text)) continue
+    if (MEMBER_HINT_PATTERNS.some((re) => re.test(text))) return text
+    if (PLAN_UPGRADE_RE.test(text) && UPGRADE_UNLOCK_RE.test(text)) return text
   }
   const name = typeof m?.name === "string" ? m.name : ""
-  if (MEMBER_HINT_RE.test(name)) return "该模型需要开通会员 / 订阅后才能使用"
+  if (!MEMBER_NEGATIVE_RE.test(name) && MEMBER_HINT_PATTERNS.some((re) => re.test(name))) {
+    return "该模型需要开通会员 / 订阅后才能使用"
+  }
   return null
 }
 function currentProvider(): Provider | null {
@@ -112,6 +132,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   const activeRef = useRef(active)
   providerIdRef.current = provider ? provider.id : ""
   activeRef.current = active
+  const memberCount = data ? (data.models || []).filter((m: any) => memberHintOf(m) !== null).length : 0
 
   useEffect(() => {
     const sync = () => {
@@ -164,11 +185,14 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider?.id, active])
 
+  useEffect(() => {
+    if (filter === "member" && memberCount === 0) setFilter("all")
+  }, [filter, memberCount])
+
   if (!provider) return null
 
   const counts = (data && data.counts) || { total: 0, usable: 0, partial: 0, limited: 0, off: 0, dead: 0 }
   const rows = data ? visibleModels(data, q, filter) : []
-  const memberCount = data ? (data.models || []).filter((m: any) => memberHintOf(m) !== null).length : 0
 
   const onToggle = async (m: any) => {
     const id = provider.id

@@ -201,3 +201,86 @@ test("会员专享模型带原因备注，并可在「会员专享」筛选中�
   assert.ok(view.container.querySelector('[data-model="upgrade-hint"]'))
   assert.equal(view.container.querySelector('[data-model="plain"]'), null)
 })
+
+test("会员识别排除否定与营销文案，覆盖 AgnesCode 与名称后缀", async () => {
+  const model = (id: string, name: string, description?: string) => ({
+    id,
+    name,
+    ...(description ? { description } : {}),
+    state: "ok",
+    disabled: false,
+    enabledAccounts: 1,
+    usableAccounts: 1,
+  })
+  const models = [
+    model("neg-sub", "neg-sub", "无需订阅，所有用户均可免费使用"),
+    model("neg-member", "neg-member", "无需开通会员即可使用"),
+    model("neg-only", "neg-only", "仅限非会员用户使用"),
+    model("english-no", "english-no", "This model does not require a subscription."),
+    model("upgrade-client", "upgrade-client", "升级客户端解锁新功能"),
+    model("discount", "discount", "会员专享 8 折，非会员可原价使用"),
+    model("agnescode", "AgnesCode-Pro", "需要 Pro / Ultra 订阅；免费档请求会被上游 403（subscription_required）"),
+    model("name-only", "NameOnly · 需订阅 · x1"),
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ models, counts: { total: 8, usable: 8, partial: 0, limited: 0, off: 0, dead: 0 } }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  for (const id of ["neg-sub", "neg-member", "neg-only", "english-no", "upgrade-client", "discount"]) {
+    assert.equal(view.container.querySelector(`[data-model="${id}"]`)?.getAttribute("data-member"), null, id)
+  }
+  const agnesRow = view.container.querySelector('[data-model="agnescode"]')!
+  assert.equal(agnesRow.getAttribute("data-member"), "true")
+  const agnesBadge = Array.from(agnesRow.querySelectorAll("span")).find((el) => el.textContent === "会员专享")
+  assert.equal(
+    agnesBadge?.getAttribute("title"),
+    "需要 Pro / Ultra 订阅；免费档请求会被上游 403（subscription_required）",
+  )
+  const nameOnlyRow = view.container.querySelector('[data-model="name-only"]')!
+  assert.equal(nameOnlyRow.getAttribute("data-member"), "true")
+  const nameOnlyBadge = Array.from(nameOnlyRow.querySelectorAll("span")).find((el) => el.textContent === "会员专享")
+  assert.equal(nameOnlyBadge?.getAttribute("title"), "该模型需要开通会员 / 订阅后才能使用")
+  assert.match(view.getByRole("button", { name: /会员专享/ }).textContent || "", /2/)
+
+  fireEvent.change(view.getByPlaceholderText("筛选模型…"), { target: { value: "subscription_required" } })
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="agnescode"]'))
+  assert.equal(view.container.querySelector('[data-model="name-only"]'), null)
+})
+
+test("会员页签选中后数据刷新为 0 条时自动回落到全部", async () => {
+  const memberData = {
+    models: [{ id: "member-model", name: "Member · 需订阅", state: "ok", disabled: false }],
+    counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
+  }
+  const plainData = {
+    models: [{ id: "plain-model", name: "plain", state: "ok", disabled: false }],
+    counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
+  }
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => memberData })
+    .mockResolvedValueOnce({ ok: true, json: async () => plainData })
+  vi.stubGlobal("fetch", fetchMock)
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  fireEvent.click(view.getByRole("button", { name: /会员专享/ }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="member-model"]'))
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000)
+  })
+
+  assert.equal(view.queryByRole("button", { name: /会员专享/ }), null)
+  assert.ok(view.container.querySelector('[data-model="plain-model"]'))
+  assert.equal(view.container.querySelector('[data-model="member-model"]'), null)
+})
