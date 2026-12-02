@@ -8,6 +8,7 @@ const patches = [
   ["trae-access.patch", "TRAE"],
   ["buddy-access.patch", "Buddy / WorkBuddy"],
   ["model-visibility.patch", "模型可见性"],
+  ["developer-role.patch", "developer 角色兼容"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {
