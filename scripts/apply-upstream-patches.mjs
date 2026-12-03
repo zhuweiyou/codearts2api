@@ -9,6 +9,7 @@ const patches = [
   ["buddy-access.patch", "Buddy / WorkBuddy"],
   ["model-visibility.patch", "模型可见性"],
   ["developer-role.patch", "developer 角色兼容"],
+  ["raccoon-refresh.patch", "Raccoon 续期串行化与失效标记"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {

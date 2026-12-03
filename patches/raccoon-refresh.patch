@@ -1,0 +1,84 @@
+--- a/lib/raccoon-oauth.js
++++ b/lib/raccoon-oauth.js
+@@ -334,7 +334,9 @@
+ export async function refreshRaccoonCredential(product, credential, fetcher = fetch) {
+     const { envelope, status } = await postJson(`${product.apiBase}${product.authApiPrefix}/refresh`, { refresh_token: credential.refresh_token }, fetcher);
+     if (status === 401 || envelope.code === 200003) {
+-        throw new Error('raccoon: 登录态已过期，请重新登录');
++        const error = new Error('raccoon: 登录态已过期，请重新登录');
++        error.code = 'RACCOON_REFRESH_TOKEN_EXPIRED';
++        throw error;
+     }
+     if (envelope.code !== 0)
+         throw envelopeError(envelope, '续期失败');
+--- a/lib/raccoon-auth.js
++++ b/lib/raccoon-auth.js
+@@ -218,6 +218,7 @@
+     credentialRefName;
+     /** 最近一次续期失败的原因（供 `status()` 暴露给 UI）。 */
+     lastRefreshError;
++    refreshLocks = new Map();
+     constructor(ctx, options = {}) {
+         const product = options.product ?? RACCOON;
+         super(ctx, options.serviceName ?? `${product.id}Auth`);
+@@ -356,16 +357,31 @@
+      */
+     async refreshAccountCredential(refName, pool, accountId) {
+         const ref = credentialRef(refName);
+-        const resolved = await this.ctx.credentials.resolve(ref);
+-        if (!resolved)
+-            throw new Error('凭据未配置');
+-        const credential = parseRaccoonCredential(resolved.value);
+-        if (!credential)
+-            throw new Error('凭据解析失败');
+-        if (!isRaccoonRefreshable(credential)) {
+-            throw new RefreshTokenExpiredError('凭据缺少 refresh_token，请重新登录');
++        const inFlight = this.refreshLocks.get(ref);
++        if (inFlight !== undefined)
++            return inFlight;
++        const operation = this.refreshAccountCredentialUnlocked(refName, pool, accountId);
++        this.refreshLocks.set(ref, operation);
++        try {
++            await operation;
++        }
++        finally {
++            if (this.refreshLocks.get(ref) === operation)
++                this.refreshLocks.delete(ref);
+         }
++    }
++    async refreshAccountCredentialUnlocked(refName, pool, accountId) {
++        const ref = credentialRef(refName);
+         try {
++            const resolved = await this.ctx.credentials.resolve(ref);
++            if (!resolved)
++                throw new Error('凭据未配置');
++            const credential = parseRaccoonCredential(resolved.value);
++            if (!credential)
++                throw new Error('凭据解析失败');
++            if (!isRaccoonRefreshable(credential)) {
++                throw new RefreshTokenExpiredError('凭据缺少 refresh_token，请重新登录');
++            }
+             const next = await refreshRaccoonCredential(this.product, credential, this.fetchImpl);
+             await this.ctx.credentials.set(ref, JSON.stringify(next));
+             await syncAccountExpiry({
+@@ -380,8 +396,19 @@
+         }
+         catch (error) {
+             const message = error instanceof Error ? error.message : String(error);
+-            if (message.includes('重新登录'))
++            if (error instanceof RefreshTokenExpiredError
++                || error?.code === 'RACCOON_REFRESH_TOKEN_EXPIRED') {
++                if (pool !== undefined && accountId !== undefined) {
++                    try {
++                        await pool.updateAccount(accountId, { refreshable: false });
++                    }
++                    catch (poolError) {
++                        this.ctx.logger?.warn?.(`[raccoon] 标记账号 ${accountId} 需重新登录失败：`
++                            + `${poolError instanceof Error ? poolError.message : String(poolError)}`);
++                    }
++                }
+                 throw new RefreshTokenExpiredError(message);
++            }
+             throw error;
+         }
+     }
