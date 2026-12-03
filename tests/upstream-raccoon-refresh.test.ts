@@ -136,7 +136,7 @@ test("并发续期失败时所有调用者收到同一失败，且临时错误�
   assert.equal(account.refreshable, true)
 })
 
-test("刷新令牌确认失效后停止自动续期并标记账号需要重新登录", async () => {
+test("刷新令牌确认失效后标记需重新登录，但旧标记不会形成永久单向门", async () => {
   let calls = 0
   const { auth, store } = setup((async () => {
     calls += 1
@@ -163,7 +163,7 @@ test("刷新令牌确认失效后停止自动续期并标记账号需要重新�
   )
   assert.equal(account.refreshable, false)
   await auth.refreshAll(pool)
-  assert.equal(calls, 1)
+  assert.equal(calls, 2)
 })
 
 test("临时续期失败不标记为失效，后续定时器仍可重试", async () => {

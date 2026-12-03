@@ -10,6 +10,7 @@ const patches = [
   ["model-visibility.patch", "模型可见性"],
   ["developer-role.patch", "developer 角色兼容"],
   ["raccoon-refresh.patch", "Raccoon 续期串行化与失效标记"],
+  ["refreshable-self-heal.patch", "账号池旧标记自愈"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {

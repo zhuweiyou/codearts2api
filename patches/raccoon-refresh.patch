@@ -82,3 +82,13 @@
              throw error;
          }
      }
++@@ -431,9 +458,6 @@
++     async refreshAll(pool) {
++         const accounts = await pool.listAccounts(this.product.id);
++         for (const entry of accounts) {
++-            // ⚠️ 判据只看 refreshable
++-            if (!entry.refreshable)
++-                continue;
++             const resolved = await this.ctx.credentials.resolve(credentialRef(entry.credentialRef));
++             if (!resolved)
++                 continue;

@@ -1,0 +1,57 @@
+--- a/lib/buddy-auth.js
++++ b/lib/buddy-auth.js
+@@ -302,9 +302,7 @@
+     async refreshAll(pool) {
+         const accounts = await pool.listAccounts(this.product.id);
+         for (const entry of accounts) {
+-            // 只跳过「不可续期」的账号；enabled 与续期无关（见方法注释）。
+-            if (!entry.refreshable)
+-                continue;
++            // 以凭据本体为准：池里的 refreshable 可能是旧轮次误写的单向门。
+             try {
+                 const ref = credentialRef(entry.credentialRef);
+                 const resolved = await this.ctx.credentials.resolve(ref);
+--- a/lib/cline-auth.js
++++ b/lib/cline-auth.js
+@@ -354,8 +354,6 @@
+     async refreshAll(pool) {
+         const accounts = await pool.listAccounts(this.product.id);
+         for (const entry of accounts) {
+-            if (!entry.refreshable)
+-                continue;
+             try {
+                 const ref = credentialRef(entry.credentialRef);
+                 const resolved = await this.ctx.credentials.resolve(ref);
+--- a/lib/lobsterai-auth.js
++++ b/lib/lobsterai-auth.js
+@@ -471,8 +471,6 @@
+     async refreshAll(pool) {
+         const accounts = await pool.listAccounts(this.product.id);
+         for (const entry of accounts) {
+-            if (!entry.refreshable)
+-                continue;
+             try {
+                 const ref = credentialRef(entry.credentialRef);
+                 const resolved = await this.ctx.credentials.resolve(ref);
+--- a/lib/qoder-auth.js
++++ b/lib/qoder-auth.js
+@@ -396,8 +396,6 @@
+     async refreshAll(pool) {
+         const accounts = await pool.listAccounts(this.product.id);
+         for (const entry of accounts) {
+-            if (!entry.refreshable)
+-                continue;
+             try {
+                 const ref = credentialRef(entry.credentialRef);
+                 const resolved = await this.ctx.credentials.resolve(ref);
+--- a/lib/trae-auth.js
++++ b/lib/trae-auth.js
+@@ -358,8 +358,6 @@
+     async refreshAll(pool) {
+         const accounts = await pool.listAccounts(this.product.id);
+         for (const entry of accounts) {
+-            if (!entry.refreshable)
+-                continue;
+             try {
+                 const ref = credentialRef(entry.credentialRef);
+                 const resolved = await this.ctx.credentials.resolve(ref);
