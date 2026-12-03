@@ -9,6 +9,7 @@ import {
   providerIds,
   readModelVisibility,
 } from "./gateway.service.ts"
+import { decorateGatewayModels } from "./model-rate.ts"
 
 const HOP_BY_HOP = new Set([
   "host",
@@ -82,7 +83,7 @@ export function createGatewayController({ host, callerGate, logger, upstreamTime
       try {
         const payload = await upstream.clone().json()
         const visibility = await readModelVisibility(host, providerIds(host))
-        const filtered = filterGatewayModels(payload, visibility)
+        const filtered = decorateGatewayModels(filterGatewayModels(payload, visibility))
         if (callerGate && gateEntry) callerGate.sendJson(response, 200, callerGate.filterModels(filtered, gateEntry))
         else sendAdminJson(response, 200, filtered)
         return

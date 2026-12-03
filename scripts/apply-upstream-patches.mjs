@@ -11,6 +11,7 @@ const patches = [
   ["developer-role.patch", "developer 角色兼容"],
   ["raccoon-refresh.patch", "Raccoon 续期串行化与失效标记"],
   ["refreshable-self-heal.patch", "账号池旧标记自愈"],
+  ["model-rate-route.patch", "模型费率展示 ID 路由还原"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {
