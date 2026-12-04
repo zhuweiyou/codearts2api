@@ -279,7 +279,7 @@ export async function createHttpServer(host, options: any = {}) {
   })
 
   // 内嵌登录画面：截取服务器登录页当前帧（PNG base64）
-  adminApi.get("/login-view/screenshot", adminGuard, async (request: any, response: any) => {
+  adminApi.get("/browser-login/screenshot", adminGuard, async (request: any, response: any) => {
     const realm = request.query?.realm
     if (!validRealm(realm)) {
       sendAdminJson(response, 400, { error: "realm 不合法" })
@@ -290,7 +290,7 @@ export async function createHttpServer(host, options: any = {}) {
   })
 
   // 内嵌登录画面：转发点击/按键（扫码一般不需要；用于「同意并继续」等按钮）
-  adminApi.post("/login-view/input", adminGuard, async (request: any, response: any) => {
+  adminApi.post("/browser-login/input", adminGuard, async (request: any, response: any) => {
     const realm = request.body?.realm
     if (!validRealm(realm)) {
       sendAdminJson(response, 400, { error: "realm 不合法" })

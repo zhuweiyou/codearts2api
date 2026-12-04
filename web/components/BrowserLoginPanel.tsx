@@ -63,7 +63,7 @@ export function BrowserLoginPanel() {
     timerRef.current = window.setInterval(async () => {
       if (!alive) return
       try {
-        const shot = await fetch(`/admin/login-view/screenshot?realm=${realm}`, { credentials: "same-origin" }).then(
+        const shot = await fetch(`/admin/browser-login/screenshot?realm=${realm}`, { credentials: "same-origin" }).then(
           (r) => r.json(),
         )
         if (!alive) return
@@ -104,7 +104,7 @@ export function BrowserLoginPanel() {
     const y = ((event.clientY - rect.top) / rect.height) * PAGE_H
     setBusy(true)
     try {
-      await fetch("/admin/login-view/input", {
+      await fetch("/admin/browser-login/input", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
