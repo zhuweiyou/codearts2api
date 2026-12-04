@@ -66,6 +66,9 @@ async function connectCdp(wsUrl: string): Promise<CdpLike> {
     })
     ws.addEventListener("error", () => {
       clearTimeout(timer)
+      try {
+        ws.close()
+      } catch {}
       reject(new Error("CDP 连接失败"))
     })
   })
@@ -198,30 +201,35 @@ export async function runBrowserCookieLogin(
   const spec = REALMS[realm]
   if (!spec) throw new Error(`未知的浏览器登录渠道：${realm}`)
   const executable = options.executable || process.env.ZCODE_CHROME_PATH || options.chromiumPath || "/usr/bin/chromium"
-  const profileDir = await mkdtemp(join(tmpdir(), `c2a-browser-login-${realm}-`))
-  const port = 9000 + Math.floor(Math.random() * 900)
-  const args = [
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${profileDir}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-networking",
-    "--disable-sync",
-    "--disable-features=Translate",
-    "--lang=zh-CN",
-    "--window-size=1024,800",
-    spec.loginUrl,
-  ]
-  const proc = spawn(executable, args, {
-    stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, ...(options.display ? { DISPLAY: options.display } : {}) },
-    detached: process.platform !== "win32",
-  })
+  let profileDir = ""
+  let proc: ReturnType<typeof spawn> | undefined
   let cdp: CdpLike | undefined
   try {
-    const realPort = await waitForDevtoolsPort(proc, 20_000)
-    // 登记活动会话，供「后台内嵌登录画面」截图/输入复用同一个浏览器。
-    liveSessions.set(realm, { realm, port: realPort, proc })
+    profileDir = await mkdtemp(join(tmpdir(), `c2a-browser-login-${realm}-`))
+    const port = 9000 + Math.floor(Math.random() * 900)
+    const args = [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-networking",
+      "--disable-sync",
+      "--disable-features=Translate",
+      "--lang=zh-CN",
+      "--window-size=1024,800",
+      spec.loginUrl,
+    ]
+    proc = spawn(executable, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, ...(options.display ? { DISPLAY: options.display } : {}) },
+      detached: process.platform !== "win32",
+    })
+    // 常驻 no-op error 监听：waitForDevtoolsPort 结束后若再发生 error（kill/pty），不能因为无监听崩进程。
+    proc.on("error", () => {})
+    const child = proc
+    const realPort = await waitForDevtoolsPort(child, 20_000)
+    // 登记活动会话，供「后台内嵌登录界面」截图/输入复用同一个浏览器。
+    liveSessions.set(realm, { realm, port: realPort, proc: child })
     // 拉取页面目标，连到页面级 websocket（Storage.getCookies 走浏览器级更稳，二选一都试）
     const version = (await fetch(`http://127.0.0.1:${realPort}/json/version`).then((r) => r.json())) as {
       webSocketDebuggerUrl?: string
@@ -231,7 +239,7 @@ export async function runBrowserCookieLogin(
     cdp = await connectCdp(browserWs)
     const deadline = Date.now() + (options.timeoutMs ?? LOGIN_TIMEOUT_MS)
     while (Date.now() < deadline) {
-      if (proc.exitCode !== null) return undefined
+      if (proc && proc.exitCode !== null) return undefined
       const cookie = await readCookieHeader(cdp, spec)
       if (cookie) return { realm, cookie }
       await new Promise((r) => setTimeout(r, POLL_MS))
@@ -241,19 +249,21 @@ export async function runBrowserCookieLogin(
     const current = liveSessions.get(realm)
     if (current?.proc === proc) liveSessions.delete(realm)
     cdp?.close()
-    try {
-      proc.kill("SIGTERM")
-      if (process.platform !== "win32") {
-        try {
-          process.kill(-(proc.pid as number), "SIGTERM")
-        } catch {
-          // ignore
+    if (proc) {
+      try {
+        proc.kill("SIGTERM")
+        if (process.platform !== "win32" && proc.pid !== undefined) {
+          try {
+            process.kill(-proc.pid, "SIGTERM")
+          } catch {
+            // ignore
+          }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
-    await rm(profileDir, { recursive: true, force: true }).catch(() => {})
+    if (profileDir) await rm(profileDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 

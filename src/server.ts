@@ -126,7 +126,7 @@ export async function createHttpServer(host, options: any = {}) {
     const loaded = await loadOrCreateAdminKey(host.home)
     adminKey = loaded.value
     if (loaded.generated) {
-      logger?.info?.(`[admin-auth] 已生成管理密钥（仅本次打印，之后请查看文件）：${loaded.value}`)
+      logger?.info?.("[admin-auth] 已生成管理密钥（不打印明文，请用下面的文件路径查看）")
       logger?.info?.(`[admin-auth] 密钥文件：${loaded.path}`)
     } else if (loaded.fromEnv) {
       logger?.info?.("[admin-auth] 管理密钥取自 CODEARTS2API_ADMIN_KEY 环境变量")
@@ -245,9 +245,10 @@ export async function createHttpServer(host, options: any = {}) {
     proxyToGateway(req, res, urlOf(req)).catch(next)
   })
 
-  // 验证码载体页（放行）
+  // 验证码载体页（需管理会话：避免未登录即可驱动上游 handler）
   app.all(
     CARRIER_PATH,
+    adminGuard,
     a(async (req, res) => {
       const outcome = await host.handleRpc(CARRIER_PATH, await toWebRequest(req, urlOf(req).href))
       if (outcome === undefined) {

@@ -137,6 +137,16 @@ export function createOAuthRelay(options: any = {}) {
     logger?.info?.(`[oauth-relay] 审计 中继 ${method} → 127.0.0.1:${port}${rest}`)
   }
 
+  /** 回调 URL 的 query 里带一次性 code：日志/响应一律只保留 origin+path，隐去 query/hash。 */
+  function redactUrl(raw) {
+    try {
+      const u = new URL(raw)
+      return `${u.origin}${u.pathname}`
+    } catch {
+      return String(raw).split("?")[0].split("#")[0]
+    }
+  }
+
   async function proxy(request, response, url) {
     if (!ALLOWED_METHODS.has(request.method ?? "GET")) {
       response.writeHead(405, { "content-type": "text/plain; charset=utf-8" })
@@ -193,7 +203,7 @@ export function createOAuthRelay(options: any = {}) {
         signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
       })
     } catch (error) {
-      logger?.error?.(`[oauth-relay] 中继失败 ${target}：${String(error)}`)
+      logger?.error?.(`[oauth-relay] 中继失败 ${redactUrl(target)}：${String(error)}`)
       const body = Buffer.from(
         `本机 ${port} 端口的登录页已不可达（可能已超时或被上游关闭）。\n\n` +
           `原始错误：${String(error)}\n\n` +
@@ -297,11 +307,11 @@ export function createOAuthRelay(options: any = {}) {
         signal: AbortSignal.timeout(REPLAY_TIMEOUT_MS),
       })
     } catch (error) {
-      logger?.error?.(`[oauth-relay] 重放失败 ${target}：${String(error)}`)
+      logger?.error?.(`[oauth-relay] 重放失败 ${redactUrl(target)}：${String(error)}`)
       sendJson(response, 502, {
         ok: false,
         port: parsed.port,
-        target,
+        target: redactUrl(target),
         error: `本机 ${parsed.port} 端口已不可达（监听器可能已关闭）。请回到面板重新点击「+ 新建账号」，拿到新的回调链接再重放。原始错误：${String(error)}`,
       })
       return
@@ -317,8 +327,8 @@ export function createOAuthRelay(options: any = {}) {
     } catch {
       snippet = ""
     }
-    logger?.info?.(`[oauth-relay] 重放 ${target} → ${upstream.status}`)
-    sendJson(response, 200, { ok: upstream.ok, status: upstream.status, port: parsed.port, target, snippet })
+    logger?.info?.(`[oauth-relay] 重放 ${redactUrl(target)} → ${upstream.status}`)
+    sendJson(response, 200, { ok: upstream.ok, status: upstream.status, port: parsed.port, target: redactUrl(target), snippet })
   }
 
   const relayRouter = express.Router()
