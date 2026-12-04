@@ -13,12 +13,12 @@ export function createRaccoonProxyController({ service }: { service: RaccoonProx
   const router = express.Router()
   router.use(express.json({ limit: "1mb", type: () => true }))
 
-  /** 获取代理池完整配置与健康状态。 */
-  router.get("/", (_req, res) => {
-    sendJson(res, 200, service.getStatus())
+  /** 获取代理池完整配置、账号绑定与健康状态。 */
+  router.get("/", async (_req, res) => {
+    sendJson(res, 200, await service.getStatusAsync())
   })
 
-  /** 更新代理池全局设置（开关 / 策略 / 回退直连 / 冷却时长）。 */
+  /** 更新代理池全局设置（开关 / 策略 / IP 不可用自动均衡 / 回退直连 / 冷却时长）。 */
   router.patch("/settings", async (req, res) => {
     const body = req.body ?? {}
     try {
@@ -26,8 +26,21 @@ export function createRaccoonProxyController({ service }: { service: RaccoonProx
         ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
         ...(body.strategy !== undefined ? { strategy: body.strategy } : {}),
         ...(typeof body.fallbackDirect === "boolean" ? { fallbackDirect: body.fallbackDirect } : {}),
+        ...(typeof body.rebalanceOnFailure === "boolean" ? { rebalanceOnFailure: body.rebalanceOnFailure } : {}),
         ...(body.cooldownMs !== undefined ? { cooldownMs: body.cooldownMs } : {}),
       })
+      sendJson(res, 200, status)
+    } catch (err: any) {
+      badRequest(err?.message ?? String(err))
+    }
+  })
+
+  /** 设置或清空单个 Raccoon 账号绑定的代理 IP 列表。 */
+  router.put("/bindings/:accountId", async (req, res) => {
+    const body = req.body ?? {}
+    const proxyIds = Array.isArray(body.proxyIds) ? body.proxyIds.map((id: any) => String(id)) : []
+    try {
+      const status = await service.setAccountBinding(req.params.accountId, proxyIds)
       sendJson(res, 200, status)
     } catch (err: any) {
       badRequest(err?.message ?? String(err))

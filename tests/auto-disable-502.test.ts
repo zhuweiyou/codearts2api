@@ -127,3 +127,41 @@ test("Raccoon 真实请求返回 HTTP 502 时按 Bearer token 反查并自动禁
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.deepEqual(disabledIds, ["rac-1"])
 })
+
+test("支持配置连续 502 阈值与关闭开关", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-502-threshold-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({ accounts: [{ id: "acc-t", provider: "raccoon", enabled: true }] }),
+    "utf8",
+  )
+
+  const disabledIds: string[] = []
+  const withThreshold = createAutoDisable502Service({
+    home,
+    threshold: 2,
+    disableAccount: async (id) => {
+      disabledIds.push(id)
+    },
+  })
+
+  // 第 1 次 502 不触发，第 2 次连续 502 才触发禁用
+  assert.equal(await withThreshold.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), false)
+  assert.deepEqual(disabledIds, [])
+  assert.equal(await withThreshold.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), true)
+  assert.deepEqual(disabledIds, ["acc-t"])
+
+  // 关闭开关后不再禁用
+  disabledIds.length = 0
+  const off = createAutoDisable502Service({
+    home,
+    enabled: false,
+    disableAccount: async (id) => {
+      disabledIds.push(id)
+    },
+  })
+  assert.equal(await off.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), false)
+  assert.deepEqual(disabledIds, [])
+})

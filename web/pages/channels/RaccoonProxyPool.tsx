@@ -12,10 +12,12 @@ import {
   getRaccoonProxyPool,
   importRaccoonProxies,
   resetRaccoonProxyHealth,
+  setRaccoonAccountBinding,
   testAllRaccoonProxies,
   testRaccoonProxy,
   updateRaccoonProxy,
   updateRaccoonProxySettings,
+  type AccountAssignmentMode,
   type ProxyStrategy,
   type RaccoonProxyPoolStatus,
 } from "../../api/raccoon-proxy"
@@ -26,6 +28,27 @@ function selectedProviderId(): string {
     '.dim-jh-providerRow[data-provider] button.dim-jh-provider[aria-selected="true"]',
   )
   return button?.closest<HTMLElement>(".dim-jh-providerRow[data-provider]")?.getAttribute("data-provider") || ""
+}
+
+function strategyLabel(strategy: ProxyStrategy | undefined): string {
+  if (strategy === "random") return "随机"
+  if (strategy === "round-robin") return "轮询"
+  return "按账号均衡"
+}
+
+function modeBadge(mode: AccountAssignmentMode): { text: string; tone: "ok" | "warn" | "muted" } {
+  switch (mode) {
+    case "bound":
+      return { text: "单独绑定", tone: "ok" }
+    case "auto":
+      return { text: "自动均衡", tone: "ok" }
+    case "rebalanced":
+      return { text: "故障已均衡", tone: "warn" }
+    case "unavailable":
+      return { text: "无可用代理", tone: "warn" }
+    default:
+      return { text: "直连", tone: "muted" }
+  }
 }
 
 export function RaccoonProxyPool() {
@@ -41,6 +64,8 @@ export function RaccoonProxyPool() {
   const [newName, setNewName] = useState("")
   const [batchText, setBatchText] = useState("")
   const [cooldownSec, setCooldownSec] = useState("60")
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+  const [draftProxyIds, setDraftProxyIds] = useState<string[]>([])
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
   const loadedOnceRef = useRef(false)
 
@@ -127,6 +152,7 @@ export function RaccoonProxyPool() {
     enabled?: boolean
     strategy?: ProxyStrategy
     fallbackDirect?: boolean
+    rebalanceOnFailure?: boolean
     cooldownMs?: number
   }) {
     setBusy(true)
@@ -257,7 +283,35 @@ export function RaccoonProxyPool() {
     }
   }
 
+  function startEditBinding(accountId: string, boundProxyIds: string[]) {
+    setEditingAccountId(accountId)
+    setDraftProxyIds(boundProxyIds.slice())
+  }
+
+  function toggleDraftProxy(proxyId: string) {
+    setDraftProxyIds((prev) => (prev.includes(proxyId) ? prev.filter((id) => id !== proxyId) : [...prev, proxyId]))
+  }
+
+  async function onSaveBinding(accountId: string, proxyIds: string[]) {
+    setBusy(true)
+    setNotice(null)
+    try {
+      const next = await setRaccoonAccountBinding(accountId, proxyIds)
+      setStatus(next)
+      setEditingAccountId(null)
+      setNotice({
+        tone: "ok",
+        text: proxyIds.length > 0 ? `已更新账号绑定（共绑定 ${proxyIds.length} 个 IP）` : "已恢复为自动均衡分配",
+      })
+    } catch (err: any) {
+      setNotice({ tone: "error", text: err?.message ?? String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const summary = status?.summary ?? { total: 0, enabled: 0, healthy: 0 }
+  const accounts = status?.accounts ?? []
   const dotClass = status?.enabled ? (summary.healthy > 0 ? styles.dotOk : styles.dotWarn) : undefined
   const btnText =
     status && summary.total > 0
@@ -266,8 +320,8 @@ export function RaccoonProxyPool() {
         : `代理池 (${summary.total})`
       : "代理池"
   const btnTitle = status?.enabled
-    ? `Raccoon 代理池已启用（${status.strategy === "random" ? "随机" : "轮询"}，健康 ${summary.healthy}/${summary.enabled}）`
-    : "配置 Raccoon (商汤) 专属代理池（支持多代理轮询与失败自动切换）"
+    ? `Raccoon 代理池已启用（${strategyLabel(status.strategy)}，健康 ${summary.healthy}/${summary.enabled}）`
+    : "配置 Raccoon (商汤) 专属代理池（支持每 IP 自动均衡账号、账号单独绑定 IP 与故障转移）"
 
   return (
     <>
@@ -301,7 +355,7 @@ export function RaccoonProxyPool() {
                   <div>
                     <h3 className={styles.title}>Raccoon (商汤) 代理池</h3>
                     <p className={styles.sub}>
-                      仅作用于 xiaohuanxiong.com 请求，支持 HTTP / HTTPS / SOCKS5 多代理轮询与故障自动切换。
+                      支持每个 IP 自动均衡账号、指定账号单独绑定 IP，以及 IP 不可用时自动均衡到其他可用 IP。
                     </p>
                   </div>
                   <button
@@ -334,12 +388,13 @@ export function RaccoonProxyPool() {
                       <select
                         id="c2a-raccoon-strategy"
                         className={styles.select}
-                        value={status?.strategy ?? "round-robin"}
+                        value={status?.strategy ?? "account-balanced"}
                         disabled={busy || loading}
                         onChange={(e) => void onSettingsChange({ strategy: e.target.value as ProxyStrategy })}
                       >
-                        <option value="round-robin">轮询（Round-Robin）</option>
-                        <option value="random">随机（Random）</option>
+                        <option value="account-balanced">按账号均衡（每 IP 自动均衡账号）</option>
+                        <option value="round-robin">按请求轮询（Round-Robin）</option>
+                        <option value="random">按请求随机（Random）</option>
                       </select>
                     </div>
 
@@ -361,6 +416,19 @@ export function RaccoonProxyPool() {
                           }
                         }}
                       />
+                    </div>
+
+                    <div className={styles.field}>
+                      <span>IP 失效重均衡</span>
+                      <label className={styles.toggleLabel}>
+                        <input
+                          type="checkbox"
+                          checked={status?.rebalanceOnFailure !== false}
+                          disabled={busy || loading}
+                          onChange={(e) => void onSettingsChange({ rebalanceOnFailure: e.target.checked })}
+                        />
+                        IP 不可用时均衡到其他可用 IP
+                      </label>
                     </div>
 
                     <div className={styles.field}>
@@ -497,6 +565,7 @@ export function RaccoonProxyPool() {
                           : coolingSec > 0
                             ? styles.badgeWarn
                             : styles.badgeOk
+                        const assigned = item.assignedAccounts ?? []
                         return (
                           <div key={item.id} className={clsx(styles.item, !item.enabled && styles.itemDisabled)}>
                             <div className={styles.itemMain}>
@@ -506,6 +575,7 @@ export function RaccoonProxyPool() {
                                 <span className={clsx(styles.badge, badgeClass)}>{badgeText}</span>
                               </div>
                               <div className={styles.itemMeta}>
+                                <span>分配账号 {assigned.length}</span>
                                 <span>成功 {item.successCount}</span>
                                 <span>失败 {item.failureCount}</span>
                                 {item.lastLatencyMs !== null ? <span>延迟 {item.lastLatencyMs}ms</span> : null}
@@ -513,6 +583,18 @@ export function RaccoonProxyPool() {
                                   <span className={styles.itemErr}>最近错误：{item.lastError}</span>
                                 ) : null}
                               </div>
+                              {assigned.length > 0 ? (
+                                <div className={styles.assignedRow}>
+                                  {assigned.map((acc) => (
+                                    <span
+                                      key={acc.accountId}
+                                      className={clsx(styles.assignedChip, acc.rebalanced && styles.assignedChipWarn)}
+                                    >
+                                      {acc.rebalanced ? "故障均衡" : acc.bound ? "绑定" : "均衡"}：{acc.nickname}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : null}
                             </div>
                             <div className={styles.itemActions}>
                               <button
@@ -540,6 +622,101 @@ export function RaccoonProxyPool() {
                                 删除
                               </button>
                             </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <div className={styles.toolbar}>
+                    <span className={styles.toolbarTitle}>账号 IP 绑定与均衡（{accounts.length} 个商汤账号）</span>
+                  </div>
+
+                  <div className={styles.list}>
+                    {accounts.length === 0 ? (
+                      <div className={styles.empty}>暂无 Raccoon (商汤) 账号，添加账号后可在此单独绑定 IP。</div>
+                    ) : (
+                      accounts.map((acc) => {
+                        const badge = modeBadge(acc.mode)
+                        const badgeClass =
+                          badge.tone === "ok"
+                            ? styles.badgeOk
+                            : badge.tone === "warn"
+                              ? styles.badgeWarn
+                              : styles.badgeMuted
+                        const isEditing = editingAccountId === acc.accountId
+                        return (
+                          <div key={acc.accountId} className={styles.accountCard}>
+                            <div className={styles.accountRow}>
+                              <div className={styles.accountInfo}>
+                                <div className={styles.accountTitle}>
+                                  <span>{acc.nickname}</span>
+                                  <span className={clsx(styles.badge, badgeClass)}>{badge.text}</span>
+                                  {!acc.enabled ? (
+                                    <span className={clsx(styles.badge, styles.badgeMuted)}>账号已停用</span>
+                                  ) : null}
+                                </div>
+                                <div className={styles.accountSub}>当前生效：{acc.effectiveProxyLabel}</div>
+                              </div>
+                              <div className={styles.itemActions}>
+                                {acc.boundProxyIds.length > 0 && !isEditing ? (
+                                  <button
+                                    type="button"
+                                    className="dim-jh-btn"
+                                    disabled={busy}
+                                    onClick={() => void onSaveBinding(acc.accountId, [])}
+                                  >
+                                    恢复自动均衡
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="dim-jh-btn"
+                                  disabled={busy || (status?.proxies.length ?? 0) === 0}
+                                  onClick={() =>
+                                    isEditing
+                                      ? setEditingAccountId(null)
+                                      : startEditBinding(acc.accountId, acc.boundProxyIds)
+                                  }
+                                >
+                                  {isEditing ? "取消" : "绑定 IP"}
+                                </button>
+                              </div>
+                            </div>
+
+                            {isEditing ? (
+                              <div className={styles.bindingEditor}>
+                                <span className={styles.bindingHint}>
+                                  勾选该账号专属绑定的 IP（可多选）；全不选则按每 IP 自动均衡分配：
+                                </span>
+                                <div className={styles.bindingChecks}>
+                                  {(status?.proxies ?? []).map((proxy) => (
+                                    <label key={proxy.id} className={styles.bindingOption}>
+                                      <input
+                                        type="checkbox"
+                                        checked={draftProxyIds.includes(proxy.id)}
+                                        onChange={() => toggleDraftProxy(proxy.id)}
+                                      />
+                                      <span>
+                                        {proxy.name ? `${proxy.name} (${proxy.url})` : proxy.url}
+                                        {!proxy.enabled ? " [已停用]" : proxy.cooldownLeftMs > 0 ? " [冷却中]" : ""}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                                <div className={styles.toolbarActions}>
+                                  <button
+                                    type="button"
+                                    className="dim-jh-btn"
+                                    data-kind="primary"
+                                    disabled={busy}
+                                    onClick={() => void onSaveBinding(acc.accountId, draftProxyIds)}
+                                  >
+                                    保存绑定
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                         )
                       })

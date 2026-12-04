@@ -71,7 +71,11 @@ export async function createHttpServer(host, options: any = {}) {
   const raccoonProxyPool =
     host.raccoonProxyPool ??
     (await (async () => {
-      const svc = createRaccoonProxyPoolService({ home: host.home, logger })
+      const svc = createRaccoonProxyPoolService({
+        home: host.home,
+        logger,
+        resolveCredential: createCredentialResolver(host.ctx),
+      })
       await svc.load()
       return svc
     })())
@@ -148,7 +152,11 @@ export async function createHttpServer(host, options: any = {}) {
   }
   const adminRpc = async (method, payload, tag) => {
     if (method === "credits.balances") {
-      return creditsCache.query(payload ?? {}, (nextPayload) => rawAdminRpc(method, nextPayload, tag))
+      return creditsCache.query(payload ?? {}, (nextPayload) =>
+        nextPayload?.force === true
+          ? raccoonProxyPool.runWithBalanceBypass(() => rawAdminRpc(method, nextPayload, tag))
+          : rawAdminRpc(method, nextPayload, tag),
+      )
     }
     return rawAdminRpc(method, payload, tag)
   }
@@ -300,17 +308,20 @@ export async function createHttpServer(host, options: any = {}) {
         const rpcId = parsedRpc.rpcId ?? "rpc"
         try {
           const value = await creditsCache.query(parsedRpc.payload.payload ?? {}, async (nextPayload) => {
-            const upstreamReq = new Request(urlOf(req).href, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(rpcEnvelope("credits.balances", nextPayload ?? {}, rpcId)),
-            })
-            const upstreamRes = await host.handleRpc(JET_HUB_PATH, upstreamReq)
-            if (upstreamRes === undefined) throw new Error("Jet Hub 端点未注册")
-            const upstreamJson: any = await upstreamRes.json()
-            if (upstreamJson?.result?.ok === true) return upstreamJson.result.value
-            const errMsg = upstreamJson?.result?.error?.message ?? upstreamJson?.result?.error ?? "积分查询失败"
-            throw new Error(String(errMsg))
+            const runUpstream = async () => {
+              const upstreamReq = new Request(urlOf(req).href, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(rpcEnvelope("credits.balances", nextPayload ?? {}, rpcId)),
+              })
+              const upstreamRes = await host.handleRpc(JET_HUB_PATH, upstreamReq)
+              if (upstreamRes === undefined) throw new Error("Jet Hub 端点未注册")
+              const upstreamJson: any = await upstreamRes.json()
+              if (upstreamJson?.result?.ok === true) return upstreamJson.result.value
+              const errMsg = upstreamJson?.result?.error?.message ?? upstreamJson?.result?.error ?? "积分查询失败"
+              throw new Error(String(errMsg))
+            }
+            return nextPayload?.force === true ? raccoonProxyPool.runWithBalanceBypass(runUpstream) : runUpstream()
           })
           sendAdminJson(res, 200, { type: "server-response", rpcId, result: { ok: true, value } })
         } catch (err: any) {
@@ -323,7 +334,14 @@ export async function createHttpServer(host, options: any = {}) {
         return
       }
 
-      const outcome = await host.handleRpc(JET_HUB_PATH, webRequest)
+      const rpcMethodForBypass =
+        parsedRpc?.method === JET_HUB_ENDPOINT && typeof parsedRpc?.payload?.method === "string"
+          ? parsedRpc.payload.method
+          : ""
+      const outcome =
+        rpcMethodForBypass === "credits.claimAll" || rpcMethodForBypass === "onboarding.claim"
+          ? await raccoonProxyPool.runWithBalanceBypass(() => host.handleRpc(JET_HUB_PATH, webRequest))
+          : await host.handleRpc(JET_HUB_PATH, webRequest)
       if (outcome === undefined) {
         sendAdminJson(res, 404, { error: "Jet Hub 端点未注册" })
         return

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { test } from "vite-plus/test"
 
 import { createCreditsCacheService } from "../src/modules/credits-cache/credits-cache.service.ts"
+import { createRaccoonBalanceThrottle } from "../src/modules/raccoon-proxy/raccoon-balance-throttle.ts"
 
 function sampleBalance(total: number) {
   return {
@@ -100,4 +101,105 @@ test("积分缓存：TTL 内不重复打上游，失败时回退上次缓存并�
   assert.equal(r6.accounts[0].balance.total, 2750)
   assert.equal(r6.accounts[0].staleError, undefined)
   assert.equal(r6.accounts[0].fromStaleCache, undefined)
+})
+
+test("积分缓存：带 accountIds 的子集查询不会污染后续全量查询", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-credits-subset-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+
+  let upstreamCalls = 0
+  const cache = createCreditsCacheService({ home, ttlMs: 60_000 })
+
+  const fetchUpstream = async (payload: any) => {
+    upstreamCalls += 1
+    if (Array.isArray(payload?.accountIds)) {
+      return {
+        accounts: [{ accountId: "acc-1", nickname: "1号", balance: sampleBalance(100) }],
+      }
+    }
+    return {
+      accounts: [
+        { accountId: "acc-1", nickname: "1号", balance: sampleBalance(100) },
+        { accountId: "acc-2", nickname: "2号", balance: sampleBalance(200) },
+      ],
+    }
+  }
+
+  // 先做一次子集查询
+  const sub = await cache.query({ provider: "raccoon", accountIds: ["acc-1"] }, fetchUpstream)
+  assert.equal(upstreamCalls, 1)
+  assert.equal(sub.accounts.length, 1)
+
+  // 再做全量查询：不能直接命中上面的不完整子集，必须回源拿到全部账号
+  const full = await cache.query({ provider: "raccoon" }, fetchUpstream)
+  assert.equal(upstreamCalls, 2)
+  assert.equal(full.accounts.length, 2)
+
+  // 全量查询完成后，再次全量查询即可命中缓存
+  const fullCached = await cache.query({ provider: "raccoon" }, fetchUpstream)
+  assert.equal(upstreamCalls, 2)
+  assert.equal(fullCached.accounts.length, 2)
+})
+
+test("Raccoon 余额端点 HTTP 级 10 分钟节流：拦截上游后台频繁刷新，手动刷新可穿透", async () => {
+  let clock = 100_000
+  let hits = 0
+  let nextPoints = 3000
+  let failNext = false
+
+  const throttle = createRaccoonBalanceThrottle({
+    ttlMs: 10 * 60_000,
+    failureTtlMs: 5 * 60_000,
+    now: () => clock,
+  })
+
+  const url = "https://xiaohuanxiong.com/api/web/points/v1/balance"
+  const initA: RequestInit = { method: "GET", headers: { Authorization: "Bearer tok-A" } }
+  const initB: RequestInit = { method: "GET", headers: { Authorization: "Bearer tok-B" } }
+
+  const doFetch = async () => {
+    hits += 1
+    if (failNext) {
+      return new Response(JSON.stringify({ code: 502, message: "bad gateway" }), { status: 502 })
+    }
+    return new Response(JSON.stringify({ code: 0, data: { available_points: nextPoints } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  // 1) 首次查询命中上游
+  const r1 = await throttle.handle(url, initA, doFetch)
+  assert.equal(hits, 1)
+  assert.equal((await r1.json()).data.available_points, 3000)
+
+  // 2) 2 分钟后（模拟上游后台 60s/120s 巡检）：直接命中 10 分钟缓存，零上游请求
+  clock += 2 * 60_000
+  nextPoints = 9999
+  const r2 = await throttle.handle(url, initA, doFetch)
+  assert.equal(hits, 1)
+  assert.equal((await r2.json()).data.available_points, 3000)
+
+  // 3) 不同账号 token 独立缓存，互不干扰
+  const rB = await throttle.handle(url, initB, doFetch)
+  assert.equal(hits, 2)
+  assert.equal((await rB.json()).data.available_points, 9999)
+
+  // 4) 手动刷新（runWithBypass）穿透缓存拿到最新积分并更新缓存
+  nextPoints = 2800
+  const rBypass = await throttle.runWithBypass(() => throttle.handle(url, initA, doFetch))
+  assert.equal(hits, 3)
+  assert.equal((await rBypass.json()).data.available_points, 2800)
+
+  // 5) 超过 10 分钟后自动回源；若失败则进入 5 分钟失败冷却，避免 60s 反复重试
+  clock += 10 * 60_000 + 1
+  failNext = true
+  const rFail1 = await throttle.handle(url, initA, doFetch)
+  assert.equal(hits, 4)
+  assert.equal(rFail1.status, 502)
+
+  clock += 60_000
+  const rFail2 = await throttle.handle(url, initA, doFetch)
+  assert.equal(hits, 4, "失败冷却期内不应重复打上游")
+  assert.equal(rFail2.status, 502)
 })

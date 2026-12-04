@@ -45,17 +45,38 @@ export interface AutoDisable502Options {
   home: string
   disableAccount: (accountId: string) => Promise<void>
   resolveCredential?: (ref: string) => Promise<string | undefined>
+  /** 是否启用 502 自动禁用（默认开启，可通过 CODEARTS2API_AUTO_DISABLE_502_ENABLED=0 关闭）。 */
+  enabled?: boolean
+  /** 触发自动禁用所需的连续 502 次数（默认 1，可通过 CODEARTS2API_AUTO_DISABLE_502_THRESHOLD 配置）。 */
+  threshold?: number
   logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void }
+}
+
+export function resolveAutoDisable502Enabled(env = process.env): boolean {
+  const raw = env.CODEARTS2API_AUTO_DISABLE_502_ENABLED?.trim().toLowerCase()
+  if (!raw) return true
+  return !["0", "false", "off", "no"].includes(raw)
+}
+
+export function resolveAutoDisable502Threshold(env = process.env): number {
+  const raw = env.CODEARTS2API_AUTO_DISABLE_502_THRESHOLD?.trim()
+  if (!raw) return 1
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
 }
 
 export interface AutoDisable502Service {
   disableAccountOn502(info: { accountId: string; provider?: string; reason: string }): Promise<boolean>
   disableRaccoonByTokenOn502(info: { accessToken: string; url?: string; reason?: string }): Promise<boolean>
+  resetAccountCounter(accountId: string): void
 }
 
 export function createAutoDisable502Service(options: AutoDisable502Options): AutoDisable502Service {
   const stateFile = join(options.home, "jet-hub", "state.json")
+  const enabled = options.enabled ?? resolveAutoDisable502Enabled()
+  const threshold = Math.max(1, options.threshold ?? resolveAutoDisable502Threshold())
   const inflight = new Set<string>()
+  const consecutive502 = new Map<string, number>()
 
   async function listAccountsFromState(): Promise<any[]> {
     const state = await readJson(stateFile)
@@ -65,19 +86,34 @@ export function createAutoDisable502Service(options: AutoDisable502Options): Aut
     return []
   }
 
+  function resetAccountCounter(accountId: string): void {
+    consecutive502.delete(accountId.trim())
+  }
+
   async function disableAccountOn502(info: { accountId: string; provider?: string; reason: string }): Promise<boolean> {
+    if (!enabled) return false
     const accountId = info.accountId.trim()
     if (!accountId || inflight.has(accountId)) return false
+    const count = (consecutive502.get(accountId) ?? 0) + 1
+    consecutive502.set(accountId, count)
+    if (count < threshold) {
+      options.logger?.warn?.(
+        `[auto-disable] 账号 ${info.provider ? `${info.provider}/` : ""}${accountId} 连续 502（${count}/${threshold}）：${info.reason}`,
+      )
+      return false
+    }
     inflight.add(accountId)
     try {
       const accounts = await listAccountsFromState()
       const hit = accounts.find((a) => a && a.id === accountId)
       if (hit && hit.enabled === false) {
+        consecutive502.delete(accountId)
         return false
       }
       await options.disableAccount(accountId)
+      consecutive502.delete(accountId)
       const label = info.provider ? `${info.provider}/${accountId}` : accountId
-      options.logger?.warn?.(`[auto-disable] 识别到 502，已自动禁用账号 ${label}：${info.reason}`)
+      options.logger?.warn?.(`[auto-disable] 识别到 502（累计 ${count} 次），已自动禁用账号 ${label}：${info.reason}`)
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -129,6 +165,7 @@ export function createAutoDisable502Service(options: AutoDisable502Options): Aut
   return {
     disableAccountOn502,
     disableRaccoonByTokenOn502,
+    resetAccountCounter,
   }
 }
 

@@ -224,10 +224,11 @@ export async function createHost() {
 
   // ④.5 Raccoon (商汤) 代理池与 502 自动禁用：必须在 ctx.plugin(plugin) 之前安装 fetch 拦截，
   //      否则 RaccoonAdapter 构造时缓存的默认 fetch 引用会绕过代理池与 502 识别。
+  const credentialResolver = createCredentialResolver(ctx)
   const autoDisable502 = createAutoDisable502Service({
     home,
     logger: ctx.logger,
-    resolveCredential: createCredentialResolver(ctx),
+    resolveCredential: credentialResolver,
     disableAccount: async (accountId) => {
       const route = connection.routes.get(JET_HUB_PATH)
       if (route === undefined) return
@@ -245,6 +246,7 @@ export async function createHost() {
   const raccoonProxyPool = createRaccoonProxyPoolService({
     home,
     logger: ctx.logger,
+    resolveCredential: credentialResolver,
     onRaccoonHttp502: (info) => autoDisable502.disableRaccoonByTokenOn502(info),
   })
   await raccoonProxyPool.load()

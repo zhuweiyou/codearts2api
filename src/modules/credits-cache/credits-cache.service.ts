@@ -35,6 +35,8 @@ export interface CachedProviderCredits {
   imminentDays?: number | null
   locked?: any
   lastAttemptAt: number
+  /** 最近一次完整（未带 accountIds 裁剪）查询的时间戳；子集查询不更新此字段。 */
+  fullFetchedAt: number
   accounts: Record<string, CachedAccountCredit>
 }
 
@@ -130,6 +132,12 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
         ...(entry.imminentDays !== undefined ? { imminentDays: entry.imminentDays } : {}),
         ...(entry.locked !== undefined ? { locked: entry.locked } : {}),
         lastAttemptAt: typeof entry.lastAttemptAt === "number" ? entry.lastAttemptAt : 0,
+        fullFetchedAt:
+          typeof entry.fullFetchedAt === "number"
+            ? entry.fullFetchedAt
+            : typeof entry.lastAttemptAt === "number"
+              ? entry.lastAttemptAt
+              : 0,
         accounts,
       }
     }
@@ -149,11 +157,14 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
   function canServeFromCache(provider: string, requestedIds: string[] | undefined): boolean {
     const entry = doc.providers[provider]
     if (!entry) return false
-    if (now() - entry.lastAttemptAt >= ttlMs) return false
+    const ts = now()
     if (requestedIds && requestedIds.length > 0) {
-      return requestedIds.every((id) => entry.accounts[id]?.balance != null)
+      return requestedIds.every((id) => {
+        const acc = entry.accounts[id]
+        return acc !== undefined && acc.balance != null && ts - acc.lastAttemptAt < ttlMs
+      })
     }
-    return Object.keys(entry.accounts).length > 0
+    return entry.fullFetchedAt > 0 && ts - entry.fullFetchedAt < ttlMs && Object.keys(entry.accounts).length > 0
   }
 
   function buildResponseFromCache(provider: string, requestedIds: string[] | undefined): any {
@@ -197,7 +208,7 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
       const ts = now()
       let providerEntry = doc.providers[provider]
       if (!providerEntry) {
-        providerEntry = { provider, lastAttemptAt: 0, accounts: {} }
+        providerEntry = { provider, lastAttemptAt: 0, fullFetchedAt: 0, accounts: {} }
         doc.providers[provider] = providerEntry
       }
 
@@ -274,11 +285,12 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
           }
         }
 
-        // 全量查询时同步清理已删除账号的缓存记录
+        // 全量查询时同步清理已删除账号的缓存记录，并更新 fullFetchedAt
         if (!requestedIds) {
           for (const cachedId of Object.keys(providerEntry.accounts)) {
             if (!seenIds.has(cachedId)) delete providerEntry.accounts[cachedId]
           }
+          providerEntry.fullFetchedAt = ts
         }
 
         providerEntry.lastAttemptAt = ts
@@ -329,6 +341,7 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
       const entry = doc.providers[provider]
       if (!entry) return
       entry.lastAttemptAt = 0
+      entry.fullFetchedAt = 0
       if (deletedAccountId) {
         delete entry.accounts[deletedAccountId]
         void save()
@@ -337,6 +350,7 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
     }
     for (const entry of Object.values(doc.providers)) {
       entry.lastAttemptAt = 0
+      entry.fullFetchedAt = 0
     }
   }
 

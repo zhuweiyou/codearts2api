@@ -1,6 +1,13 @@
 /** Raccoon (商汤) 代理池管理 API 客户端。 */
 
-export type ProxyStrategy = "round-robin" | "random"
+export type ProxyStrategy = "account-balanced" | "round-robin" | "random"
+
+export interface AssignedAccountRef {
+  accountId: string
+  nickname: string
+  bound: boolean
+  rebalanced: boolean
+}
 
 export interface RaccoonProxyView {
   id: string
@@ -16,12 +23,26 @@ export interface RaccoonProxyView {
   lastLatencyMs: number | null
   lastCheckedAt: string | null
   lastError: string | null
+  assignedAccounts?: AssignedAccountRef[]
+}
+
+export type AccountAssignmentMode = "bound" | "auto" | "rebalanced" | "direct" | "unavailable"
+
+export interface RaccoonAccountBindingView {
+  accountId: string
+  nickname: string
+  enabled: boolean
+  boundProxyIds: string[]
+  effectiveProxyId: string | null
+  effectiveProxyLabel: string
+  mode: AccountAssignmentMode
 }
 
 export interface RaccoonProxyPoolStatus {
   enabled: boolean
   strategy: ProxyStrategy
   fallbackDirect: boolean
+  rebalanceOnFailure: boolean
   cooldownMs: number
   summary: {
     total: number
@@ -29,6 +50,7 @@ export interface RaccoonProxyPoolStatus {
     healthy: number
   }
   proxies: RaccoonProxyView[]
+  accounts?: RaccoonAccountBindingView[]
 }
 
 export interface ProxyTestResult {
@@ -65,6 +87,7 @@ export function updateRaccoonProxySettings(patch: {
   enabled?: boolean
   strategy?: ProxyStrategy
   fallbackDirect?: boolean
+  rebalanceOnFailure?: boolean
   cooldownMs?: number
 }): Promise<RaccoonProxyPoolStatus> {
   return request<RaccoonProxyPoolStatus>("/settings", {
@@ -109,6 +132,13 @@ export function updateRaccoonProxy(
 export function deleteRaccoonProxy(id: string): Promise<RaccoonProxyPoolStatus> {
   return request(`/proxies/${encodeURIComponent(id)}`, {
     method: "DELETE",
+  })
+}
+
+export function setRaccoonAccountBinding(accountId: string, proxyIds: string[]): Promise<RaccoonProxyPoolStatus> {
+  return request(`/bindings/${encodeURIComponent(accountId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ proxyIds }),
   })
 }
 

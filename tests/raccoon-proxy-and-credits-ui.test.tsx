@@ -9,11 +9,13 @@ import { RaccoonProxyPool } from "../web/pages/channels/RaccoonProxyPool"
 
 const initialPool = {
   enabled: false,
-  strategy: "round-robin",
+  strategy: "account-balanced",
   fallbackDirect: true,
+  rebalanceOnFailure: true,
   cooldownMs: 60_000,
   summary: { total: 0, enabled: 0, healthy: 0 },
   proxies: [],
+  accounts: [],
 }
 
 beforeEach(() => {
