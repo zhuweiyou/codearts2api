@@ -25,6 +25,7 @@ import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
 import { createUpdateController } from "./modules/update/update.controller.ts"
+import { createAccountNotes } from "./modules/account-notes/account-notes.service.ts"
 import {
   captureLoginScreenshot,
   runBrowserCookieLogin,
@@ -222,6 +223,20 @@ export async function createHttpServer(host, options: any = {}) {
   // nginx auth_request 探针：仅已登录管理会话返回 200，用于保护 /admin/login-view/（noVNC）。
   adminApi.get("/login-view-auth", adminGuard, (_request, response) => {
     response.sendStatus(200)
+  })
+  // 账号备注（我们自己的存储，键为凭据 ref）
+  const accountNotes = createAccountNotes({ home: host.home })
+  adminApi.get("/account-notes", adminGuard, async (_request: any, response: any) => {
+    sendAdminJson(response, 200, { notes: await accountNotes.list() })
+  })
+  adminApi.post("/account-notes", adminGuard, async (request: any, response: any) => {
+    const ref = String(request.body?.ref ?? "").trim()
+    const note = String(request.body?.note ?? "")
+    try {
+      sendAdminJson(response, 200, { ok: true, notes: await accountNotes.set(ref, note) })
+    } catch (error) {
+      sendAdminJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+    }
   })
   // 服务器端「浏览器一键登录」：今日（国内/国际）/ 豆包。
   // 起 chromium 打开登录页 → 后台内嵌画面里登录 → CDP 读回 cookie → 走上游入库 RPC。

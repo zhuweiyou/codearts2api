@@ -12,6 +12,7 @@ import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
 import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
 import { BrowserLoginPanel } from "./components/BrowserLoginPanel"
+import { AccountNotesPanel } from "./components/AccountNotesPanel"
 import { VersionBadge } from "./components/VersionBadge"
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
@@ -75,7 +76,7 @@ export default function App() {
       const btn = (event.target as HTMLElement | null)?.closest?.("button")
       if (!btn) return
       const label = (btn.textContent || "").replace(/\s+/g, "")
-      const heading = Array.from(document.querySelectorAll("h1,h2,h3"))
+      const heading = deepAll("h1,h2,h3")
         .map((node) => node.textContent || "")
         .find((text) => text.includes("账号管理"))
       if (label === "网页登录" || label === "浏览器登录") {
@@ -100,43 +101,56 @@ export default function App() {
 
     // 豆包/今日：上游点「新建账号」后弹出「粘贴 Cookie 登录」对话框。此处监测到该对话框
     // 出现即自动接管：关闭它并转成内嵌登录画面，用户无需 F12/粘贴。
+    // 上游面板渲染在 shadow DOM 内，document.querySelector 穿不透；深度遍历所有 shadowRoot。
+    const deepAll = (selector: string): Element[] => {
+      const out: Element[] = []
+      const walk = (root: Document | ShadowRoot) => {
+        out.push(...Array.from(root.querySelectorAll(selector)))
+        for (const el of Array.from(root.querySelectorAll("*"))) {
+          const sr = (el as HTMLElement).shadowRoot
+          if (sr) walk(sr)
+        }
+      }
+      walk(document)
+      return out
+    }
     const seenDialogs = new WeakSet<Element>()
     const observer = new MutationObserver(() => {
-      for (const node of Array.from(document.querySelectorAll("h1,h2,h3,strong"))) {
-        const text = (node.textContent || "").trim()
-        if (text.length > 40) continue
-        const isPasteDialog = /粘贴\s*Cookie\s*登录/.test(text) || /登录\s*Today/.test(text)
-        if (!isPasteDialog) continue
-        // 找到该标题所在的弹窗容器
-        let dialog: HTMLElement | null = node as HTMLElement
-        for (let i = 0; i < 6 && dialog?.parentElement; i += 1) {
-          dialog = dialog.parentElement
-          if (dialog.getAttribute("role") === "dialog" || dialog.className?.toString().includes("modal")) break
+      // 以「粘贴框 textarea」为特征识别上游粘贴弹窗（不依赖标题标签/按钮文案）。
+      for (const ta of deepAll("textarea")) {
+        const ph = ta.getAttribute("placeholder") || ""
+        if (!/session_token|cURL|粘贴到这里|Cookie/i.test(ph)) continue
+        let container: HTMLElement | null = ta
+        for (let i = 0; i < 8 && container?.parentElement; i += 1) {
+          container = container.parentElement
+          const cls = container.className?.toString() ?? ""
+          if (container.getAttribute("role") === "dialog" || /modal|dialog/i.test(cls)) break
         }
-        const container = (dialog ?? (node as HTMLElement)) as HTMLElement
-        if (seenDialogs.has(container)) continue
-        const heading =
-          Array.from(document.querySelectorAll("h1,h2,h3"))
-            .map((n) => n.textContent || "")
-            .find((t) => t.includes("账号管理")) ?? text
-        const realm: "today" | "todayintl" | "doubao" | undefined = /豆包/.test(text)
+        const box = (container ?? ta) as HTMLElement
+        const scope = box.textContent || ""
+        const realm: "today" | "todayintl" | "doubao" | undefined = /豆包/.test(scope)
           ? "doubao"
-          : /Today\s*\(国际版\)/.test(heading)
+          : /Today\s*[（(]国际版/.test(scope)
             ? "todayintl"
-            : /Today/.test(heading)
+            : /Today|todayai|session_token/.test(scope)
               ? "today"
               : undefined
-        seenDialogs.add(container)
-        // 关闭上游粘贴弹窗（点其「取消」）
-        const cancel = Array.from(container.querySelectorAll("button")).find((b) =>
-          /取消/.test(b.textContent || ""),
+        // 面板只开一次；「取消」可能晚于 textarea 挂载，重试点击直到关掉上游弹窗。
+        if (!seenDialogs.has(box)) {
+          seenDialogs.add(box)
+          if (realm) window.dispatchEvent(new CustomEvent("c2a-browser-login", { detail: { realm } }))
+        }
+        const root = ta.getRootNode()
+        const cancel = deepAll("button").find(
+          (b) => /取消/.test(b.textContent || "") && b.getRootNode() === root,
         )
-        cancel?.click()
-        if (realm) window.dispatchEvent(new CustomEvent("c2a-browser-login", { detail: { realm } }))
-        break
+        if (cancel) {
+          ;(cancel as HTMLElement).click()
+          break
+        }
       }
     })
-    observer.observe(document.body, { childList: true, subtree: true })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["placeholder"] })
 
     return () => {
       document.removeEventListener("click", onClick, true)
@@ -284,6 +298,7 @@ export default function App() {
         ))}
       </nav>
       <BrowserLoginPanel />
+      <AccountNotesPanel />
     </div>
   )
 }
