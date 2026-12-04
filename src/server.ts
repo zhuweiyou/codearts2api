@@ -25,6 +25,7 @@ import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
 import { createUpdateController } from "./modules/update/update.controller.ts"
+import { runBrowserCookieLogin } from "./modules/browser-login/browser-login.service.ts"
 import { APP_VERSION } from "./generated/version.ts"
 import { CARRIER_PATH, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
@@ -217,6 +218,36 @@ export async function createHttpServer(host, options: any = {}) {
   // nginx auth_request 探针：仅已登录管理会话返回 200，用于保护 /admin/login-view/（noVNC）。
   adminApi.get("/login-view-auth", adminGuard, (_request, response) => {
     response.sendStatus(200)
+  })
+  // 服务器端「浏览器一键登录」：今日（国内/国际）/ 豆包。
+  // 起 chromium 打开登录页 → 用户在 noVNC 窗口里登录 → CDP 读回 cookie → 走上游已有入库 RPC。
+  adminApi.post("/browser-login", adminGuard, async (request: any, response: any) => {
+    const realm = String(request.body?.realm ?? "")
+    if (realm !== "today" && realm !== "todayintl" && realm !== "doubao") {
+      sendAdminJson(response, 400, { error: "realm 必须是 today / todayintl / doubao" })
+      return
+    }
+    try {
+      const result = await runBrowserCookieLogin(realm, {
+        display: process.env.DISPLAY,
+        timeoutMs: 240_000,
+      })
+      if (!result) {
+        sendAdminJson(response, 200, { ok: false, message: "登录未完成（超时或窗口已关闭）" })
+        return
+      }
+      // 复用上游现有「粘贴 Cookie 建号」入库，语义校验与判重都在上游。
+      if (realm === "doubao") {
+        const value = await adminRpc("account.create", { provider: "doubao", mode: "cookie", cookie: result.cookie }, "browser-login")
+        sendAdminJson(response, 200, { ok: true, provider: "doubao", value })
+      } else {
+        const product = realm === "todayintl" ? "todayintl" : "today"
+        const value = await adminRpc(`${product}.addAccount`, { cookie: result.cookie }, "browser-login")
+        sendAdminJson(response, 200, { ok: true, provider: product, value })
+      }
+    } catch (error) {
+      sendAdminJson(response, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
+    }
   })
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)

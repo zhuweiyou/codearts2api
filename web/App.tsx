@@ -54,21 +54,50 @@ export default function App() {
     // 浏览器登录类渠道（服务器起 Chromium）：会话中「新建账号 / 网页登录」都应自动
     // 打开受保护的 noVNC 登录窗口；回调式渠道（登录页在用户自己浏览器）不受影响。
     const BROWSER_PROVIDERS = /百智云|超级麦吉|MagiCrew|MonkeyCode|Marvis|ZCode/
+    // 需要「服务端浏览器读 Cookie」的渠道：上游只支持粘贴 Cookie，这里改为点一下即可。
+    const COOKIE_BROWSER_REALMS: Array<[RegExp, "today" | "todayintl" | "doubao"]> = [
+      [/Today\s*\(国内版\)/, "today"],
+      [/Today\s*\(国际版\)/, "todayintl"],
+      [/豆包/, "doubao"],
+    ]
     const openLoginView = () =>
       window.open("/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/", "_blank", "noopener")
+    const startBrowserLogin = async (realm: "today" | "todayintl" | "doubao") => {
+      try {
+        await fetch("/admin/browser-login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ realm }),
+        })
+      } finally {
+        // 入库完成后刷新账号列表（上游面板读取 account.list）。
+        window.dispatchEvent(new Event("codearts2api:refresh-accounts"))
+      }
+    }
     const onClick = (event: MouseEvent) => {
       const btn = (event.target as HTMLElement | null)?.closest?.("button")
       if (!btn) return
       const label = (btn.textContent || "").replace(/\s+/g, "")
+      const heading = Array.from(document.querySelectorAll("h1,h2,h3"))
+        .map((node) => node.textContent || "")
+        .find((text) => text.includes("账号管理"))
       if (label === "网页登录" || label === "浏览器登录") {
         openLoginView()
         return
       }
-      if (label === "新建账号") {
-        const heading = Array.from(document.querySelectorAll("h1,h2,h3"))
-          .map((node) => node.textContent || "")
-          .find((text) => text.includes("账号管理") && BROWSER_PROVIDERS.test(text))
-        if (heading) openLoginView()
+      if (label === "新建账号" && heading) {
+        if (BROWSER_PROVIDERS.test(heading)) {
+          openLoginView()
+          return
+        }
+        const matched = COOKIE_BROWSER_REALMS.find(([re]) => re.test(heading))
+        if (matched) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          openLoginView()
+          void startBrowserLogin(matched[1])
+        }
       }
     }
     document.addEventListener("click", onClick, true)
