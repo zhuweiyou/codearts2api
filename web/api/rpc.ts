@@ -33,7 +33,11 @@ function proxyGatewayEnabled(): Promise<boolean> {
     proxyGatewayPromise = fetch("/healthz", { headers: { accept: "application/json" } })
       .then((response) => (response.ok ? response.json() : null))
       .then((data: any) => data?.proxyGateway === true)
-      .catch(() => false)
+      .catch(() => {
+        // 探测失败不缓存，后端恢复后可重试（否则整页直到刷新都拿不到 /v1 地址）。
+        proxyGatewayPromise = null
+        return false
+      })
   }
   return proxyGatewayPromise
 }

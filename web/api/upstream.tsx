@@ -15,7 +15,7 @@ import { hostRpcCall } from "./rpc"
 
 const UPSTREAM_UI_PRIMITIVES = "@deepseek-ai/dsh-client-ui-primitives"
 
-/** 上游客户端 bundle 的单次加载（失败也缓存 Promise，避免并发重复注入脚本）。 */
+/** 上游客户端 bundle 的单次加载（并发去重；**失败不缓存**，避免一次网络抖动后永久白屏）。 */
 let loadPromise: Promise<void> | null = null
 
 export function loadUpstreamClient(): Promise<void> {
@@ -25,7 +25,12 @@ export function loadUpstreamClient(): Promise<void> {
     script.src = upstreamUrl
     script.async = false
     script.onload = () => resolve()
-    script.onerror = () => reject(new Error("上游 bundle 加载失败（dsh-providers-hub/client）"))
+    script.onerror = () => {
+      // 清掉失败的 script 与缓存的 Promise，下次调用可重试。
+      script.remove()
+      loadPromise = null
+      reject(new Error("上游 bundle 加载失败（dsh-providers-hub/client）"))
+    }
     document.head.appendChild(script)
   })
   return loadPromise
