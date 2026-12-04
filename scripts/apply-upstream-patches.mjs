@@ -12,7 +12,7 @@ const patches = [
   ["raccoon-refresh.patch", "Raccoon 续期串行化与失效标记"],
   ["refreshable-self-heal.patch", "账号池旧标记自愈"],
   ["model-rate-route.patch", "模型费率展示 ID 路由还原"],
-  ["callback-login-sweep.patch", "回调式登录中止占位收口"],
+  ["callback-login-sweep.patch", "全渠道登录中止占位收口"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {

@@ -1,28 +1,29 @@
 --- a/lib/jet-hub-rpc.js
 +++ b/lib/jet-hub-rpc.js
-@@ -2637,6 +2637,50 @@
+@@ -2637,6 +2637,51 @@
       */
      const magicrewBrowserLoginPendingAt = new Map();
      /**
-+     * 回调式 OAuth 渠道「登录中止」占位收口（本项目补丁）。
-+     * 上游 account.create 先登记占位再返回 loginUrl；回调式渠道（codearts/lobsterai/
-+     * trae/loomy/raccoon/gemini/accio）没有 OfficeAce/浏览器系那样的放弃清理，
-+     * 用户关窗后占位永久残留成「凭据未配置」幽灵卡片。这里按「首次见到记时 + TTL」收口：
-+     * 有凭据=真账号绝不碰；TTL 内=可能仍在登录不碰；超 TTL 且仍无凭据才删。
++     * 全渠道「登录中止」占位收口（本项目补丁·彻底版）。
++     * 上游 account.create 先登记占位再返回 loginUrl；各渠道放弃登录后占位残留成
++     * 「凭据未配置/有效期未知」幽灵卡片。上游自带 sweep 只覆盖部分渠道且依赖内存
++     * pendingAt（重启即失忆）。这里对**每个渠道**的列表统一收口：
++     * 在途登录（上游 inFlight / officeace pending）绝不碰；有凭据=真账号绝不碰；
++     * 首次见到记时，超 20min 仍无凭据才删。重启后靠 firstSeen 重新计时，不留永久幽灵。
 +     */
-+    const CALLBACK_LOGIN_PROVIDERS = new Set(["codearts", "lobsterai", "trae", "loomy", "raccoon", "gemini", "accio"]);
-+    const CALLBACK_PENDING_TTL_MS = 20 * 60 * 1000;
-+    const callbackPlaceholderFirstSeen = new Map();
-+    async function sweepAbandonedCallbackLogins(provider, now = Date.now) {
++    const PLACEHOLDER_PENDING_TTL_MS = 20 * 60 * 1000;
++    const placeholderFirstSeen = new Map();
++    async function sweepAbandonedPlaceholderLogins(provider, now = Date.now) {
 +        const swept = [];
 +        let accounts;
 +        try {
-+            accounts = await pool.listAllAccounts();
++            accounts = await pool.listAccounts(provider);
 +        } catch {
 +            return swept;
 +        }
 +        for (const entry of accounts) {
-+            if (entry.provider !== provider) continue;
++            if (magicrewBrowserLoginInFlight.has(entry.id)) continue;
++            if (pendingOfficeAceState.has(entry.id)) continue;
 +            let hasCred = false;
 +            try {
 +                const resolved = await ctx.credentials.resolve(credentialRef(entry.credentialRef));
@@ -31,17 +32,17 @@
 +                hasCred = false;
 +            }
 +            if (hasCred) {
-+                callbackPlaceholderFirstSeen.delete(entry.id);
++                placeholderFirstSeen.delete(entry.id);
 +                continue;
 +            }
 +            const at = now();
-+            const first = callbackPlaceholderFirstSeen.get(entry.id);
++            const first = placeholderFirstSeen.get(entry.id);
 +            if (first === undefined) {
-+                callbackPlaceholderFirstSeen.set(entry.id, at);
++                placeholderFirstSeen.set(entry.id, at);
 +                continue;
 +            }
-+            if (at - first <= CALLBACK_PENDING_TTL_MS) continue;
-+            callbackPlaceholderFirstSeen.delete(entry.id);
++            if (at - first <= PLACEHOLDER_PENDING_TTL_MS) continue;
++            placeholderFirstSeen.delete(entry.id);
 +            await pool.removeAccount(entry.id).catch(() => undefined);
 +            swept.push(entry.id);
 +        }
@@ -51,13 +52,11 @@
       * 百智云「补登录态」在途表（2026-11-02）。
       *
       * ⚠️ **不能**复用 `magicrewBrowserLoginInFlight`：那张表的语义是「占位账号
-@@ -4148,6 +4192,9 @@
+@@ -4148,6 +4193,7 @@
                      || req.provider === BAIZHI.id) {
                      await sweepAbandonedMagicrewBrowserLogins();
                  }
-+                if (CALLBACK_LOGIN_PROVIDERS.has(req.provider)) {
-+                    await sweepAbandonedCallbackLogins(req.provider);
-+                }
++                await sweepAbandonedPlaceholderLogins(req.provider);
                  const accounts = await pool.listAccounts(req.provider);
                  // ⚠️ OfficeAce 自愈回填（2026-10-13 修正）：`expiresAt` 回填是后加的
                  //    （`6fb110f`），修复前登录留下的池条目缺这个字段 ⇒ 卡片恒显示
