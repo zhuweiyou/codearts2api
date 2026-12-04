@@ -201,7 +201,7 @@ export function AccountsSection({ data }: { data: any }) {
               const total = bal && bal.balance ? bal.balance.total : undefined
               let expCell: React.ReactNode
               if (a.expiresAt === undefined) {
-                expCell = <span className={styles.muted}>到期时间未知{a.refreshable ? "（可续期）" : ""}</span>
+                expCell = <span className={styles.muted}>无到期信息{a.refreshable ? "（可续期）" : ""}</span>
               } else {
                 const msLeft = a.expiresAt - Date.now()
                 const tone = msLeft > 7 * 86400000 ? "ok" : msLeft > 2 * 86400000 ? "warn" : "bad"
