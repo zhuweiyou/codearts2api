@@ -24,6 +24,11 @@ import { send, sendAdmin, sendAdminJson } from "./http/security.ts"
 import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
+import {
+  createAutoDisable502Service,
+  createCredentialResolver,
+  isHttp502Error,
+} from "./modules/auto-disable/auto-disable-502.service.ts"
 import { createCreditsCacheService } from "./modules/credits-cache/credits-cache.service.ts"
 import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
 import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
@@ -71,7 +76,32 @@ export async function createHttpServer(host, options: any = {}) {
       return svc
     })())
   const raccoonProxyAdmin = createRaccoonProxyController({ service: raccoonProxyPool })
-  const creditsCache = createCreditsCacheService({ home: host.home, logger })
+  const autoDisable502 =
+    host.autoDisable502 ??
+    createAutoDisable502Service({
+      home: host.home,
+      logger,
+      resolveCredential: createCredentialResolver(host.ctx),
+      disableAccount: async (accountId) => {
+        const route = host.routes?.get?.(JET_HUB_PATH)
+        if (route === undefined) return
+        await route.fetch(
+          new Request(`http://127.0.0.1${JET_HUB_PATH}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(
+              rpcEnvelope("account.update", { accountId, patch: { enabled: false } }, "auto-disable-502"),
+            ),
+          }),
+        )
+      },
+    })
+  const creditsCache = createCreditsCacheService({
+    home: host.home,
+    logger,
+    onHttp502Account: ({ provider, accountId, error }) =>
+      autoDisable502.disableAccountOn502({ provider, accountId, reason: `积分查询返回 502：${error}` }),
+  })
   await creditsCache.load()
   const adminAuthEnabled = options.adminAuth !== false
 
@@ -309,6 +339,22 @@ export async function createHttpServer(host, options: any = {}) {
               ? rpcPayload.accountId
               : undefined
           creditsCache.invalidateProvider(provider, deletedId)
+        } else if (rpcMethod === "account.test" && typeof rpcPayload.accountId === "string") {
+          try {
+            const testJson: any = await outcome.clone().json()
+            const val = testJson?.result?.value
+            const msg = val?.ok === false ? val?.message : testJson?.result?.error?.message
+            if (isHttp502Error(msg)) {
+              const provider = typeof rpcPayload.provider === "string" ? rpcPayload.provider : undefined
+              await autoDisable502.disableAccountOn502({
+                accountId: rpcPayload.accountId,
+                provider,
+                reason: `账号测试返回 502：${msg}`,
+              })
+            }
+          } catch {
+            /* 忽略非 JSON 响应 */
+          }
         }
       }
 

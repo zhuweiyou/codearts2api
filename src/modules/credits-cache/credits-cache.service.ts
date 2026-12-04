@@ -9,6 +9,7 @@
 import { join } from "node:path"
 
 import { readJson, writeJsonAtomic } from "../../core/fs-store.ts"
+import { isHttp502Error } from "../auto-disable/auto-disable-502.service.ts"
 
 const CACHE_FILE = "credits-cache.json"
 const CACHE_VERSION = 1
@@ -46,6 +47,7 @@ export interface CreditsCacheOptions {
   home: string
   ttlMs?: number
   now?: () => number
+  onHttp502Account?: (info: { provider: string; accountId: string; error: string }) => Promise<unknown> | unknown
   logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void }
 }
 
@@ -206,6 +208,7 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
         }
 
         const seenIds = new Set<string>()
+        const http502Hits: Array<{ accountId: string; error: string }> = []
         const mergedAccounts = upstream.accounts.map((rawRow: any) => {
           const accountId = String(rawRow?.accountId ?? "")
           if (!accountId) return rawRow
@@ -235,6 +238,9 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
 
           // 查询失败：若有上一次成功缓存的积分数量，回退显示上次缓存 + 标记 staleError
           const errText = typeof rawRow.error === "string" && rawRow.error.trim() ? rawRow.error.trim() : "积分查询失败"
+          if (isHttp502Error(errText)) {
+            http502Hits.push({ accountId, error: errText })
+          }
           if (prev && prev.balance !== null && prev.balance !== undefined) {
             prev.lastAttemptAt = ts
             prev.lastError = errText
@@ -257,6 +263,16 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
 
           return rawRow
         })
+
+        if (http502Hits.length > 0 && options.onHttp502Account) {
+          for (const hit of http502Hits) {
+            try {
+              await options.onHttp502Account({ provider, accountId: hit.accountId, error: hit.error })
+            } catch {
+              /* 禁用失败不影响积分缓存回退返回 */
+            }
+          }
+        }
 
         // 全量查询时同步清理已删除账号的缓存记录
         if (!requestedIds) {

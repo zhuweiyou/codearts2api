@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
 import { readJson, writeJsonAtomic } from "../../core/fs-store.ts"
+import { extractBearerToken } from "../auto-disable/auto-disable-502.service.ts"
 import { fetchViaProxy, maskProxyUrl, parseProxyUrl, type FetchInput, type ParsedProxyUrl } from "./proxy-transport.ts"
 
 export type ProxyStrategy = "round-robin" | "random"
@@ -137,6 +138,7 @@ export interface RaccoonProxyPoolOptions {
   logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void }
   probeUrl?: string
   now?: () => number
+  onRaccoonHttp502?: (info: { accessToken: string; url: string }) => Promise<unknown> | unknown
   transport?: (
     input: FetchInput,
     init: RequestInit | undefined,
@@ -551,10 +553,20 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
   function installGlobalFetchHook(): () => void {
     const originalFetch = globalThis.fetch
     const wrappedFetch: typeof fetch = (input: FetchInput, init?: RequestInit) => {
-      if (!config.enabled || !isRaccoonUrl(input)) {
+      if (!isRaccoonUrl(input)) {
         return originalFetch(input, init)
       }
-      return fetchWithPool(input, init, originalFetch)
+      const pending = config.enabled ? fetchWithPool(input, init, originalFetch) : originalFetch(input, init)
+      if (!options.onRaccoonHttp502) return pending
+      const token = extractBearerToken(input, init)
+      if (!token) return pending
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      return pending.then((response) => {
+        if (response.status === 502) {
+          void Promise.resolve(options.onRaccoonHttp502?.({ accessToken: token, url })).catch(() => {})
+        }
+        return response
+      })
     }
     globalThis.fetch = wrappedFetch
     return () => {

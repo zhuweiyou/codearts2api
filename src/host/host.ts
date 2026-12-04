@@ -66,6 +66,10 @@ import { createConnection } from "../core/connection.ts"
 import { pinHome } from "../core/home.ts"
 import { installLogger } from "../core/logger.ts"
 import { CARRIER_PATH, JET_HUB_PATH, rpcEnvelope } from "../core/upstream.ts"
+import {
+  createAutoDisable502Service,
+  createCredentialResolver,
+} from "../modules/auto-disable/auto-disable-502.service.ts"
 import { createRaccoonProxyPoolService } from "../modules/raccoon-proxy/raccoon-proxy.service.ts"
 
 /** 凭据文档名（与官方实现一致）。 */
@@ -218,9 +222,31 @@ export async function createHost() {
   // ④ llm：真实的 LLM 运行时。必须在 ctx.plugin 之前构造（它自己 provide）。
   new LlmRuntime(ctx)
 
-  // ④.5 Raccoon (商汤) 代理池：必须在 ctx.plugin(plugin) 之前安装 fetch 拦截，
-  //      否则 RaccoonAdapter 构造时缓存的默认 fetch 引用会绕过代理池。
-  const raccoonProxyPool = createRaccoonProxyPoolService({ home, logger: ctx.logger })
+  // ④.5 Raccoon (商汤) 代理池与 502 自动禁用：必须在 ctx.plugin(plugin) 之前安装 fetch 拦截，
+  //      否则 RaccoonAdapter 构造时缓存的默认 fetch 引用会绕过代理池与 502 识别。
+  const autoDisable502 = createAutoDisable502Service({
+    home,
+    logger: ctx.logger,
+    resolveCredential: createCredentialResolver(ctx),
+    disableAccount: async (accountId) => {
+      const route = connection.routes.get(JET_HUB_PATH)
+      if (route === undefined) return
+      await route.fetch(
+        new Request(`http://127.0.0.1${JET_HUB_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            rpcEnvelope("account.update", { accountId, patch: { enabled: false } }, "auto-disable-502"),
+          ),
+        }),
+      )
+    },
+  })
+  const raccoonProxyPool = createRaccoonProxyPoolService({
+    home,
+    logger: ctx.logger,
+    onRaccoonHttp502: (info) => autoDisable502.disableRaccoonByTokenOn502(info),
+  })
   await raccoonProxyPool.load()
   const restoreRaccoonFetch = raccoonProxyPool.installGlobalFetchHook()
 
@@ -260,6 +286,8 @@ export async function createHost() {
   return {
     ctx,
     home,
+    /** HTTP 502 自动禁用账号服务。 */
+    autoDisable502,
     /** Raccoon (商汤) 代理池服务（供 HTTP 管理接口复用同一实例）。 */
     raccoonProxyPool,
     /** 凭据文档路径（供 /healthz 自查）。 */
