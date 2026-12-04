@@ -90,7 +90,8 @@ export function createDashboard(deps: DashboardOptions) {
     balanceInflight = (async () => {
       const entries = await mapLimit(providers, BALANCE_CONCURRENCY, async (provider) => {
         try {
-          return [provider, await deps.rpc("credits.balances", { provider })] as const
+          const payload = fresh ? { provider, force: true } : { provider }
+          return [provider, await deps.rpc("credits.balances", payload)] as const
         } catch (error) {
           return [provider, { error: errorText(error) }] as const
         }

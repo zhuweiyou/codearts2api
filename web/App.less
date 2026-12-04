@@ -433,6 +433,17 @@ body {
 #admin-root .dim-jh-probeNotice {
   margin-left: 0 !important;
   margin-right: 0 !important;
+  /* 上游在 .dim-jh-panelHead > .dim-jh-probeNotice 上用 flex: 1 0 100%，
+     但提示自身还有 padding / border；默认 content-box 会让整行比父容器宽，
+     在 .dim-jh-panel 的 overflow 下出现横向滚动条。这里统一按 border-box 计算。 */
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+/* 同类问题：上游用量面板的 heatmap 容器是 div + width: 100% + padding，
+   而它自己又设置 overflow-x: auto，content-box 下会多出 padding 宽度的横向溢出。 */
+#admin-root .dim-jh-ledgerHeatmapWrap {
+  box-sizing: border-box;
 }
 
 /* 账号管理头部也使用同样的浅灰底色，和可用模型头部保持一致。 */

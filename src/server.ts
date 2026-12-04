@@ -31,8 +31,16 @@ import {
   runBrowserCookieLogin,
   sendLoginInput,
 } from "./modules/browser-login/browser-login.service.ts"
+import {
+  createAutoDisable502Service,
+  createCredentialResolver,
+  isHttp502Error,
+} from "./modules/auto-disable/auto-disable-502.service.ts"
+import { createCreditsCacheService } from "./modules/credits-cache/credits-cache.service.ts"
+import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
+import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
 import { APP_VERSION } from "./generated/version.ts"
-import { CARRIER_PATH, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
+import { CARRIER_PATH, JET_HUB_ENDPOINT, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
 /** node req/res ↔ WHATWG Request/Response 适配。 */
 async function toWebRequest(request, href) {
@@ -68,6 +76,46 @@ export async function createHttpServer(host, options: any = {}) {
   const callersService = createCallersService({ home: host.home, logger })
   const callerAdmin = createCallersController({ service: callersService })
   const oauthRelay = createOAuthRelay({ logger })
+  const raccoonProxyPool =
+    host.raccoonProxyPool ??
+    (await (async () => {
+      const svc = createRaccoonProxyPoolService({
+        home: host.home,
+        logger,
+        resolveCredential: createCredentialResolver(host.ctx),
+      })
+      await svc.load()
+      return svc
+    })())
+  const raccoonProxyAdmin = createRaccoonProxyController({ service: raccoonProxyPool })
+  const autoDisable502 =
+    host.autoDisable502 ??
+    createAutoDisable502Service({
+      home: host.home,
+      logger,
+      resolveCredential: createCredentialResolver(host.ctx),
+      disableAccount: async (accountId) => {
+        const route = host.routes?.get?.(JET_HUB_PATH)
+        if (route === undefined) return
+        await route.fetch(
+          new Request(`http://127.0.0.1${JET_HUB_PATH}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(
+              rpcEnvelope("account.update", { accountId, patch: { enabled: false } }, "auto-disable-502"),
+            ),
+          }),
+        )
+      },
+    })
+  const creditsCache = createCreditsCacheService({
+    home: host.home,
+    logger,
+    onHttp502Account: ({ provider, accountId, error }) =>
+      autoDisable502.disableAccountOn502({ provider, accountId, reason: `积分查询返回 502：${error}` }),
+    onAccountSuccess: ({ accountId }) => autoDisable502.resetAccountCounter(accountId),
+  })
+  await creditsCache.load()
   const adminAuthEnabled = options.adminAuth !== false
 
   /** 管理密钥（读到就不变；null 表示鉴权已关闭）。 */
@@ -92,7 +140,7 @@ export async function createHttpServer(host, options: any = {}) {
   const adminKeyEnabled = () => adminAuthEnabled && typeof adminKey === "string" && adminKey !== ""
 
   // 管理端 RPC（dashboard/models 共用）：直接打在插件路由上，不走网络。
-  const adminRpc = async (method, payload, tag) => {
+  const rawAdminRpc = async (method, payload, tag) => {
     const route = host.routes.get(JET_HUB_PATH)
     if (route === undefined) throw new Error("jet-hub 路由未注册")
     const web = await route.fetch(
@@ -103,9 +151,23 @@ export async function createHttpServer(host, options: any = {}) {
       }),
     )
     const parsed = await web.json()
-    if (parsed?.result?.error !== undefined) throw new Error(String(parsed.result.error))
+    if (parsed?.result?.error !== undefined) {
+      const errObj = parsed.result.error
+      const message = typeof errObj === "object" && errObj !== null && "message" in errObj ? errObj.message : errObj
+      throw new Error(String(message))
+    }
     if (parsed?.result?.value === undefined) throw new Error(parsed?.result?.message ?? "空响应")
     return parsed.result.value
+  }
+  const adminRpc = async (method, payload, tag) => {
+    if (method === "credits.balances") {
+      return creditsCache.query(payload ?? {}, (nextPayload) =>
+        nextPayload?.force === true
+          ? raccoonProxyPool.runWithBalanceBypass(() => rawAdminRpc(method, nextPayload, tag))
+          : rawAdminRpc(method, nextPayload, tag),
+      )
+    }
+    return rawAdminRpc(method, payload, tag)
   }
 
   const dashboardAdmin = createDashboardController({
@@ -207,6 +269,7 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/models/api",
       "/admin/oauth-relay",
       "/admin/update/api",
+      "/admin/raccoon-proxy/api",
     ],
     adminGuard,
   )
@@ -319,19 +382,114 @@ export async function createHttpServer(host, options: any = {}) {
     const ok = await sendLoginInput(realm, input)
     sendAdminJson(response, 200, { ok })
   })
+  adminApi.use("/raccoon-proxy/api", adminGuard, raccoonProxyAdmin.router)
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)
+
+  const CREDITS_INVALIDATING_METHODS = new Set([
+    "account.add",
+    "account.delete",
+    "account.import",
+    "account.restore",
+    "account.refresh",
+    "credits.claimAll",
+    "onboarding.claim",
+  ])
 
   // Jet Hub 管理 RPC
   app.all(
     JET_HUB_PATH,
     adminGuard,
     a(async (req, res) => {
-      const outcome = await host.handleRpc(JET_HUB_PATH, await toWebRequest(req, urlOf(req).href))
+      const webRequest = await toWebRequest(req, urlOf(req).href)
+      let parsedRpc: any = null
+      if ((req.method ?? "GET").toUpperCase() === "POST") {
+        try {
+          parsedRpc = await webRequest.clone().json()
+        } catch {
+          parsedRpc = null
+        }
+      }
+
+      if (
+        parsedRpc &&
+        parsedRpc.method === JET_HUB_ENDPOINT &&
+        parsedRpc.payload &&
+        parsedRpc.payload.method === "credits.balances"
+      ) {
+        const rpcId = parsedRpc.rpcId ?? "rpc"
+        try {
+          const value = await creditsCache.query(parsedRpc.payload.payload ?? {}, async (nextPayload) => {
+            const runUpstream = async () => {
+              const upstreamReq = new Request(urlOf(req).href, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(rpcEnvelope("credits.balances", nextPayload ?? {}, rpcId)),
+              })
+              const upstreamRes = await host.handleRpc(JET_HUB_PATH, upstreamReq)
+              if (upstreamRes === undefined) throw new Error("Jet Hub 端点未注册")
+              const upstreamJson: any = await upstreamRes.json()
+              if (upstreamJson?.result?.ok === true) return upstreamJson.result.value
+              const errMsg = upstreamJson?.result?.error?.message ?? upstreamJson?.result?.error ?? "积分查询失败"
+              throw new Error(String(errMsg))
+            }
+            return nextPayload?.force === true ? raccoonProxyPool.runWithBalanceBypass(runUpstream) : runUpstream()
+          })
+          sendAdminJson(res, 200, { type: "server-response", rpcId, result: { ok: true, value } })
+        } catch (err: any) {
+          sendAdminJson(res, 200, {
+            type: "server-response",
+            rpcId,
+            result: { ok: false, error: { message: err?.message ?? String(err) } },
+          })
+        }
+        return
+      }
+
+      const rpcMethodForBypass =
+        parsedRpc?.method === JET_HUB_ENDPOINT && typeof parsedRpc?.payload?.method === "string"
+          ? parsedRpc.payload.method
+          : ""
+      const outcome =
+        rpcMethodForBypass === "credits.claimAll" || rpcMethodForBypass === "onboarding.claim"
+          ? await raccoonProxyPool.runWithBalanceBypass(() => host.handleRpc(JET_HUB_PATH, webRequest))
+          : await host.handleRpc(JET_HUB_PATH, webRequest)
       if (outcome === undefined) {
         sendAdminJson(res, 404, { error: "Jet Hub 端点未注册" })
         return
       }
+
+      if (parsedRpc?.method === JET_HUB_ENDPOINT && typeof parsedRpc?.payload?.method === "string") {
+        const rpcMethod = parsedRpc.payload.method
+        const rpcPayload = parsedRpc.payload.payload ?? {}
+        if (CREDITS_INVALIDATING_METHODS.has(rpcMethod)) {
+          const provider = typeof rpcPayload.provider === "string" ? rpcPayload.provider : undefined
+          const deletedId =
+            rpcMethod === "account.delete" && typeof rpcPayload.accountId === "string"
+              ? rpcPayload.accountId
+              : undefined
+          creditsCache.invalidateProvider(provider, deletedId)
+        } else if (rpcMethod === "account.test" && typeof rpcPayload.accountId === "string") {
+          try {
+            const testJson: any = await outcome.clone().json()
+            const val = testJson?.result?.value
+            const msg = val?.ok === false ? val?.message : testJson?.result?.error?.message
+            if (isHttp502Error(msg)) {
+              const provider = typeof rpcPayload.provider === "string" ? rpcPayload.provider : undefined
+              await autoDisable502.disableAccountOn502({
+                accountId: rpcPayload.accountId,
+                provider,
+                reason: `账号测试返回 502：${msg}`,
+              })
+            } else if (val?.ok === true) {
+              autoDisable502.resetAccountCounter(rpcPayload.accountId)
+            }
+          } catch {
+            /* 忽略非 JSON 响应 */
+          }
+        }
+      }
+
       await sendWebResponse(res, outcome)
     }),
   )

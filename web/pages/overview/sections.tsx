@@ -197,8 +197,15 @@ export function AccountsSection({ data }: { data: any }) {
           <tbody>
             {accounts.map((a: any) => {
               const bal = byAcc[a.id]
+              const staleError = typeof bal?.staleError === "string" && bal.staleError ? bal.staleError : ""
               const balError = bal?.error || providerErrors[a.provider]
               const total = bal && bal.balance ? bal.balance.total : undefined
+              const cachedAtMs =
+                typeof bal?.cachedAt === "number" && bal.cachedAt > 0
+                  ? bal.cachedAt
+                  : typeof data.balancesCachedAt === "number"
+                    ? data.balancesCachedAt
+                    : undefined
               let expCell: React.ReactNode
               if (a.expiresAt === undefined) {
                 expCell = <span className={styles.muted}>无到期信息{a.refreshable ? "（可续期）" : ""}</span>
@@ -240,9 +247,27 @@ export function AccountsSection({ data }: { data: any }) {
                   <td className={styles.nowrap}>{state}</td>
                   <td className={styles.nowrap}>{expCell}</td>
                   <td>{rl}</td>
-                  <td className={styles.num}>{total !== undefined ? <strong>{fmt(total)}</strong> : "—"}</td>
-                  <td className={balError ? styles.err : styles.muted}>
-                    {balError ? balError : cached ? ago(new Date(data.balancesCachedAt).toISOString()) : "—"}
+                  <td className={styles.num} title={staleError ? `积分查询失败：${staleError}` : undefined}>
+                    {total !== undefined ? (
+                      <>
+                        <strong>{fmt(total)}</strong>
+                        {staleError ? <span className="c2a-warn">（积分查询失败）</span> : null}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td
+                    className={balError || staleError ? styles.err : styles.muted}
+                    title={staleError || balError || undefined}
+                  >
+                    {balError
+                      ? balError
+                      : staleError
+                        ? `${cachedAtMs ? ago(new Date(cachedAtMs).toISOString()) + " · " : ""}积分查询失败`
+                        : cached
+                          ? ago(new Date(data.balancesCachedAt).toISOString())
+                          : "—"}
                   </td>
                 </tr>
               )

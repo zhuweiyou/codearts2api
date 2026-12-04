@@ -38,9 +38,20 @@ function proxyGatewayEnabled(): Promise<boolean> {
   return proxyGatewayPromise
 }
 
-/** 包一层：网关开启且上游未给 publicUrl 时，补成 `location.origin + /v1`。 */
+import { recordAccountOrder, recordCreditsResult } from "./credits-stale"
+
+/** 包一层：网关开启且上游未给 publicUrl 时，补成 `location.origin + /v1`；同步记录积分失败回退标记。 */
 export async function hostRpcCall(method: string, payload?: unknown, signal?: AbortSignal): Promise<any> {
   const value: any = await rpcCall(method, payload, signal)
+  const provider =
+    payload !== null && typeof payload === "object" && typeof (payload as any).provider === "string"
+      ? (payload as any).provider
+      : ""
+  if (provider && method === "account.list" && Array.isArray(value?.accounts)) {
+    recordAccountOrder(provider, value.accounts)
+  } else if (provider && method === "credits.balances" && Array.isArray(value?.accounts)) {
+    recordCreditsResult(provider, value.accounts)
+  }
   if (
     method === "gateway.getEnabled" &&
     value !== null &&
