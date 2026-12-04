@@ -3,9 +3,11 @@ import { useSearchParams } from "react-router-dom"
 
 import { hostRpcCall } from "../../api/rpc"
 import { ensureUpstreamPage } from "../../api/upstream"
+import { CreditsStaleBadge } from "./CreditsStaleBadge"
 import { DoubaoCookieGuide } from "./DoubaoCookieGuide"
 import { MobileProviderPicker } from "./MobileProviderPicker"
 import { ModelsPanelHost } from "./ModelsPanelHost"
+import { RaccoonProxyPool } from "./RaccoonProxyPool"
 
 function ChannelsView() {
   const [Page, setPage] = useState<React.ComponentType<any> | null>(null)
@@ -43,6 +45,8 @@ export default function ChannelsPage() {
     <div className="c2a-view" id="admin-root" data-view="channels">
       <ChannelsView />
       <DoubaoCookieGuide />
+      <RaccoonProxyPool />
+      <CreditsStaleBadge />
       <MobileProviderPicker />
       <ModelsPanelHost />
     </div>
