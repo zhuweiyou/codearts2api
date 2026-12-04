@@ -58,6 +58,8 @@ jobs:
           version: 11
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Apply upstream patches (lib + client)
+        run: node scripts/apply-upstream-patches.mjs
       - name: Lint (vp lint)
         run: pnpm exec vp lint
       - name: Type check (web)
@@ -65,8 +67,7 @@ jobs:
       - name: Build frontend (for /admin SPA tests)
         run: pnpm run build:web
       - name: Unit / UI tests (vp test)
-        # 用 pnpm test 触发 pretest（应用上游补丁 + 构建前端），否则断言补丁行为的测试会红。
-        run: pnpm test
+        run: pnpm exec vp test run
 
   tag:
     needs: test
