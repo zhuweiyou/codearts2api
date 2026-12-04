@@ -63,6 +63,17 @@ basename=`/admin`）。`web/api/upstream.tsx` 用**桩 ctx** 调上游 `apply()`
 会把它们内联进 `dist/`，Node 运行期不 `require`。运行期 `dependencies` 是 `express` 与
 `@deepseek-ai/*`、`dsh-providers-hub`。详见文末「## 依赖划分（前端全部打进 dist）」。
 
+### 渠道运维模块
+
+- `src/modules/raccoon-proxy/`：Raccoon（商汤）代理池。`proxy-transport.ts` 负责 HTTP/HTTPS/
+  SOCKS5/SOCKS5H 传输，`raccoon-balance-throttle.ts` 负责余额端点节流，`raccoon-proxy.service.ts`
+  负责代理配置、健康判定与按账号分配；配置落在 `<home>/raccoon-proxy-pool.json`。
+- `src/modules/credits-cache/`：积分查询缓存。默认 10 分钟 TTL，支持失败回退与全量/子集查询区分，
+  缓存落在 `<home>/credits-cache.json`。
+- `src/modules/auto-disable/auto-disable-502.service.ts`：连续 HTTP 502 后自动停用账号。默认阈值
+  为 1，支持 `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD`（1–10）与
+  `CODEARTS2API_AUTO_DISABLE_502_ENABLED=0` 开关。
+
 > ⚠️ `@deepseek-ai/dsh-commands` 是**故意**钉在依赖里的（`commands` 服务是空对象，几乎不 import），
 > 作用只是挡住包管理器的自动 peer 安装：DSH 基础包之间是**精确** peer，新旧混装会在 `pnpm install` 直接
 > ERESOLVE。规矩是 **`@deepseek-ai/dsh-*` 必须整族同版本**。
@@ -81,22 +92,25 @@ web/                       # 前端（Vite root，源码根）
   pages/                   # 页面组件（仅 index.tsx 为页面，页面私有组件与 index 同级内聚）
     overview/   index.tsx · sections.tsx · Card/Cards/Section/ProviderHead.tsx · format.ts · Overview.module.less
     callers/    index.tsx · Section · GroupsTab/KeysTab/UsageTab/RecordsTab · DaysDropdown/FormModal/SecretModal · Callers.module.less
-    channels/   index.tsx · ModelsPanel · ModelsPanelHost · ModelsPanel.module.less
+    channels/   index.tsx · ModelsPanel · ModelsPanelHost · RaccoonProxyPool · CreditsStaleBadge · MobileProviderPicker
 
 src/                       # 后端（Node / Express，TypeScript，按职责分层）
   index.ts                 进程入口：配置 → 装配 → 监听 → 信号退出
   server.ts                Express 应用装配（路由挂载）
-  config/env.ts            环境变量解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH）
+  config/env.ts            核心进程配置解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH；C2A_* 由上游处理）
   core/                    home · logger · upstream(契约) · connection · errors · types · fs-store
   host/host.ts             上游宿主装配（五服务 + 装插件 + 契约核对）★核心
   http/                    body · security · request · respond · error（HTTP 基础设施/适配）
   modules/                 领域模块（controller=HTTP 适配，service=业务）
     auth/                  auth.service · login.controller
+    auto-disable/          auto-disable-502.service.ts
     callers/               callers.service · callers.controller
     caller-gate/           caller-gate.service（鉴权/白名单） · usage-recorder.service（用量记账）
+    credits-cache/         credits-cache.service.ts
     dashboard/             dashboard.service · dashboard.controller
     models/                models.service · models.controller
     oauth-relay/           oauth-relay.service · oauth-relay.controller
+    raccoon-proxy/         proxy-transport · raccoon-balance-throttle · controller/service
     gateway/               gateway.service · gateway.controller · gateway-key.service
     frontend/              frontend.controller
 
@@ -104,7 +118,7 @@ tests/                     # 行为/UI 测试（Vitest，*.test.{ts,tsx}；组�
 vite.config.ts             # vp 配置：root=web、全局 fmt/lint/test/build、alias（路由为显式 routes.tsx）
 tsconfig.json
 scripts/                   升级上游等脚本
-Dockerfile  README.md  AGENTS.md
+Dockerfile  Dockerfile.browser  docker/  README.md  AGENTS.md
 ```
 
 ## 安装、配置与运行
@@ -147,12 +161,22 @@ pnpm run format:check                          # = vp fmt --check .
 | `C2A_NETWORK_CONFIG`         | `<home>/network.yaml` | 渠道级网络与代理配置文件路径（主推挂卷到 `/data/network.yaml`）               |
 | `C2A_PROXY_DEFAULT`          | 留空（直连）      | 全局默认代理（支持 `http`/`https`/`socks5`/`socks5h`/`direct`）                  |
 | `C2A_PROXY_<CHANNEL>`        | 留空（继承默认）  | 覆盖指定支持渠道的代理（如 `C2A_PROXY_GEMINI=socks5://192.168.1.10:7897`）        |
+| `C2A_PROXY_<CHANNEL>_ACCOUNT_<ID>` | 留空（继承渠道） | 覆盖指定账号的代理；目前按上游支持范围生效                                      |
 | `C2A_NO_PROXY`               | 内置回环          | 额外直连例外（逗号分隔域名/后缀/IPv4 CIDR，内置回环始终生效）                     |
+| `C2A_HTTP_CONNECT_TIMEOUT_MS` | `15000`          | 网络代理连接超时（毫秒）                                                          |
+| `C2A_HTTP_TLS_TIMEOUT_MS`    | `15000`           | TLS 握手超时（毫秒）                                                              |
+| `C2A_HTTP_KEEPALIVE_TIMEOUT_MS` | `30000`        | 连接池 keep-alive 超时（毫秒）                                                    |
+| `C2A_HTTP_MAX_CONNECTIONS`   | `32`              | 每个代理连接池最大连接数                                                          |
+| `CODEARTS2API_CREDITS_CACHE_TTL_MS` | `600000`    | 积分查询缓存 TTL（毫秒，默认 10 分钟）                                            |
+| `CODEARTS2API_AUTO_DISABLE_502_ENABLED` | `1`      | 是否在连续 HTTP 502 后自动停用账号（`0/false/off/no` 关闭）                       |
+| `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD` | `1`    | 连续 502 次数阈值（1–10）                                                         |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录
 
 状态全放在自己的目录（默认 `~/.codearts2api`），**不读写** `~/.dsh`，可以与 DSH 共存。
+账号池/凭据/网关 Key 分别使用 `jet-hub/state.json`、`.credentials.yaml`、`openai-gateway/api-key`；
+Raccoon 代理池与积分缓存分别是 `raccoon-proxy-pool.json`、`credits-cache.json`。
 
 ### 从 DSH 或旧版本迁移账号
 
@@ -433,8 +457,8 @@ server {
 **前端 UI（jsdom + @testing-library）**：OAuth 中继改写（window.open / anchor href / `.dim-jh-loginLink` 文本 /
 addedNode / characterData / 端口越界 / 幂等）、「回调修复」交互（loopback 提交、relay→loopback 还原、
 越界端口禁用、Esc 关闭、busy 时 Esc 不关）、日期下拉外部点击关闭、「查询」不吞点击、FormModal（Esc / 遮罩 / 首焦）、
-SecretModal（Esc 不关且 onClose 不被调用）、主题与自动刷新**存储 key 迁移**（c2→c2a）；以及 callers/overview 格式化纯逻辑测试；
-`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
+SecretModal（Esc 不关且 onClose 不被调用）、主题与调用方偏好的 localStorage 读写（旧 c2 key 不再迁移）；以及 callers/overview 格式化纯逻辑测试；
+Raccoon 代理池/代理传输、积分缓存、HTTP 502 自动禁用；`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
 
 ### 设计决策：外部图片 URL 为什么被拒
 
