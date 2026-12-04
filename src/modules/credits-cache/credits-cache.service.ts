@@ -342,16 +342,15 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
       if (!entry) return
       entry.lastAttemptAt = 0
       entry.fullFetchedAt = 0
-      if (deletedAccountId) {
-        delete entry.accounts[deletedAccountId]
-        void save()
-      }
+      if (deletedAccountId) delete entry.accounts[deletedAccountId]
+      void save()
       return
     }
     for (const entry of Object.values(doc.providers)) {
       entry.lastAttemptAt = 0
       entry.fullFetchedAt = 0
     }
+    void save()
   }
 
   return {

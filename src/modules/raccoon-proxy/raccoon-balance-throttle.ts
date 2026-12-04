@@ -62,7 +62,14 @@ function isEnvelopeOk(status: number, bodyText: string): boolean {
   if (status < 200 || status >= 300) return false
   try {
     const parsed = JSON.parse(bodyText)
-    return parsed && typeof parsed === "object" && parsed.code === 0
+    return (
+      parsed &&
+      typeof parsed === "object" &&
+      parsed.code === 0 &&
+      parsed.data !== null &&
+      typeof parsed.data === "object" &&
+      typeof parsed.data.available_points === "number"
+    )
   } catch {
     return false
   }

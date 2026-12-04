@@ -203,3 +203,63 @@ test("Raccoon 余额端点 HTTP 级 10 分钟节流：拦截上游后台频繁�
   assert.equal(hits, 4, "失败冷却期内不应重复打上游")
   assert.equal(rFail2.status, 502)
 })
+
+test("积分缓存：invalidateProvider 会持久化，重启后不会命中旧全量缓存", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-credits-invalidate-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+
+  let upstreamCalls = 0
+  const first = createCreditsCacheService({ home, ttlMs: 60_000 })
+  await first.query({ provider: "raccoon" }, async () => {
+    upstreamCalls += 1
+    return { accounts: [{ accountId: "acc-1", balance: sampleBalance(100) }] }
+  })
+  assert.equal(upstreamCalls, 1)
+
+  first.invalidateProvider("raccoon")
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  const restarted = createCreditsCacheService({ home, ttlMs: 60_000 })
+  const result = await restarted.query({ provider: "raccoon" }, async () => {
+    upstreamCalls += 1
+    return {
+      accounts: [
+        { accountId: "acc-1", balance: sampleBalance(100) },
+        { accountId: "acc-2", balance: sampleBalance(200) },
+      ],
+    }
+  })
+  assert.equal(upstreamCalls, 2)
+  assert.equal(result.accounts.length, 2)
+})
+
+test("Raccoon 余额节流：结构不完整的 200 响应不缓存为成功", async () => {
+  let clock = 100_000
+  let hits = 0
+  let valid = false
+  const throttle = createRaccoonBalanceThrottle({
+    ttlMs: 10 * 60_000,
+    failureTtlMs: 5 * 60_000,
+    now: () => clock,
+  })
+  const url = "https://xiaohuanxiong.com/api/web/points/v1/balance"
+  const init: RequestInit = { method: "GET", headers: { Authorization: "Bearer tok-malformed" } }
+  const doFetch = async () => {
+    hits += 1
+    return new Response(JSON.stringify(valid ? { code: 0, data: { available_points: 123 } } : { code: 0 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  const malformed = await throttle.handle(url, init, doFetch)
+  assert.equal((await malformed.json()).code, 0)
+  assert.equal(hits, 1)
+
+  // 不完整响应走失败冷却，超过 5 分钟后应重新请求上游
+  clock += 5 * 60_000 + 1
+  valid = true
+  const recovered = await throttle.handle(url, init, doFetch)
+  assert.equal(hits, 2)
+  assert.equal((await recovered.json()).data.available_points, 123)
+})
