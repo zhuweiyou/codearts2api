@@ -11,7 +11,7 @@
 
 | 补丁 | 作用 | 归属 | 迁移目标 |
 | --- | --- | --- | --- |
-| `model-visibility.patch` | 模型可见性 RPC 返回渠道布尔状态 | 本仓库可在代理层实现 | 迁到 `src/modules/models` 或 gateway 响应加工 |
+| `model-visibility.patch` | 新增上游 RPC `gateway.modelVisibility`（本仓库 `readModelVisibility` 调用它） | **应提上游**（客户端直连该 RPC，代理层无法替代） | 上游提供等价 RPC |
 | `model-rate-route.patch` | `/v1/models` 展示费率后仍能按原 ID 路由 | 本仓库可在代理层实现 | 迁到 `src/modules/gateway`（已部分如此） |
 | `developer-role.patch` | 兼容 `developer` 角色 | 本仓库可在代理层改写 | 迁到请求体规范化层 |
 | `buddy-access.patch` | Buddy/WorkBuddy 会员模型可见 | **应提上游** | 上游模型能力声明 |
