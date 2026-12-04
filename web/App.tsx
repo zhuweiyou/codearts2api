@@ -76,6 +76,14 @@ export default function App() {
       }
     }
     const onClick = (event: MouseEvent) => {
+      // 所有指向 /admin/login-view/（noVNC）的链接一律新标签打开，绝不在当前后台标签跳转；
+      // OAuth 回调类渠道不经过这里（它们的登录页在用户自己浏览器打开，需同页回调）。
+      const anchor = (event.target as HTMLElement | null)?.closest?.("a") as HTMLAnchorElement | null
+      if (anchor && anchor.href.includes("/admin/login-view/")) {
+        event.preventDefault()
+        window.open(anchor.href, "_blank", "noopener")
+        return
+      }
       const btn = (event.target as HTMLElement | null)?.closest?.("button")
       if (!btn) return
       const label = (btn.textContent || "").replace(/\s+/g, "")
