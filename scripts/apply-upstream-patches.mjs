@@ -13,6 +13,7 @@ const patches = [
   ["refreshable-self-heal.patch", "账号池旧标记自愈"],
   ["model-rate-route.patch", "模型费率展示 ID 路由还原"],
   ["callback-login-sweep.patch", "全渠道登录中止占位收口"],
+  ["expiry-priority.patch", "直连选号临期/当日优先"],
 ]
 
 if (!existsSync(join(packageDir, "package.json"))) {

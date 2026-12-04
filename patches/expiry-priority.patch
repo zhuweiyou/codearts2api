@@ -1,0 +1,82 @@
+--- a/lib/account-pool.js
++++ b/lib/account-pool.js
+@@ -13,6 +13,9 @@
+ import { nextUtc8DayStartMs } from './model-queue.js';
+ import { readTokenLedgerDayMap, utc8DayKey } from './token-ledger.js';
+ import { accountLoadIndex, overflowRequestsThreshold, rankAccountsBySessionWithOverflow, shuffleAccounts } from './session-balance.js';
++// [c2a patch] 直连选号临期/当日优先排序器注入点（由 jet-hub-rpc 注册，严格手动顺序时不生效）。
++let __accountExpiryRanker;
++export function setAccountExpiryRanker(fn) { __accountExpiryRanker = fn; }
+ // 兼容既有的导入路径：命名空间名与黑名单类型原本定义在本模块。
+ export { JET_HUB_NS } from './jet-hub-store.js';
+ /**
+@@ -3473,7 +3476,11 @@
+      * ⚠️ 本路径**没有余额档位**（候选已过 enabled / 封禁 / 限流）⇒ 纯旋转即可。
+      */
+     rotationStartId) {
+-        const candidates = this.candidateAccounts(provider, modelId, excludeAccountIds);
++        let candidates = this.candidateAccounts(provider, modelId, excludeAccountIds);
++        if (__accountExpiryRanker && !this.strictManualOrder(provider)) {
++            const ranked = __accountExpiryRanker(provider, candidates);
++            if (Array.isArray(ranked) && ranked.length === candidates.length) candidates = ranked;
++        }
+         if (candidates.length === 0)
+             return null;
+         // 候选顺序即**用户在 Jet Hub 拖拽设定的手动顺序**（`reorderAccounts` 写入）。
+@@ -3504,7 +3511,11 @@
+      * 排除刚失败的账号，避免拿回同一个。
+      */
+     async getAvailableAccountForSession(provider, modelId, sessionId, excludeAccountIds) {
+-        const candidates = this.candidateAccounts(provider, modelId, excludeAccountIds);
++        let candidates = this.candidateAccounts(provider, modelId, excludeAccountIds);
++        if (__accountExpiryRanker && !this.strictManualOrder(provider)) {
++            const ranked = __accountExpiryRanker(provider, candidates);
++            if (Array.isArray(ranked) && ranked.length === candidates.length) candidates = ranked;
++        }
+         if (candidates.length === 0)
+             return null;
+         const ordered = sessionId !== undefined && sessionId.length > 0
+--- a/lib/jet-hub-rpc.js
++++ b/lib/jet-hub-rpc.js
+@@ -31,7 +31,7 @@
+ import { normalizePastedCookie } from './doubao-cookie.js';
+ import { codeArtsBenefitModelIds } from './models.js';
+ import { openIncognitoWindow } from './login.js';
+-import { isPolicyBlockedAccount } from './account-pool.js';
++import { isPolicyBlockedAccount, setAccountExpiryRanker } from './account-pool.js';
+ import { getChannelFetcher } from './channel-http-client.js';
+ import { AUTO_PROVIDER as AUTO_PROVIDER_ID } from './auto-adapter.js';
+ import { resolveAutoBadgeRewrite } from './auto-badge.js';
+@@ -1871,6 +1871,32 @@
+      *
+      * ⚠️ 只有 loomy 需要传实例（raccoon 也传，因为它的领取/状态在实例上）。
+      */
++    // [c2a patch] 注册临期/当日优先排序器：每次选号按实时余额重排，耗尽自动落到下一号。
++    setAccountExpiryRanker((provider, list) => {
++        const table = creditsOf(credits, provider);
++        if (!table) return list;
++        const now = Date.now();
++        const key = (a) => {
++            const bal = table[a.id];
++            const pkgs = bal?.packages ?? [];
++            let expiring = 0;
++            let soon = Infinity;
++            for (const p of pkgs) {
++                expiring += Number(p?.expiringRemaining) || 0;
++                const t = p?.expiredTime ? Date.parse(p.expiredTime) : NaN;
++                if (p?.active !== false && Number.isFinite(t) && t > now && t < soon) soon = t;
++            }
++            const daily = Number(bal?.daily ?? bal?.dailyRemaining ?? 0) || 0;
++            const urgent = expiring > 0 || daily > 0 || (soon !== Infinity && soon - now <= 15 * 86400000);
++            return [urgent ? 0 : 1, soon, -expiring];
++        };
++        return [...list].sort((a, b) => {
++            const ka = key(a);
++            const kb = key(b);
++            for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
++            return 0;
++        });
++    });
+     const onboarding = createProviderOnboarding({
+         loomy,
+         raccoon,
