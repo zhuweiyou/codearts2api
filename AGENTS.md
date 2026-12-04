@@ -20,6 +20,9 @@
 - 上游契约（端点路径、RPC 信封、slot 名、inject 列表）集中在 `src/core/upstream.ts` 与
   `src/host/host.ts`，命中漂移时优先改这两处，而不是复制上游逻辑。
 - 未经明确指示，**不要** `git commit` / `git push`。
+- **推送到 `zhuweiyou/codearts2api` 一律走 PR，禁止直接 push**：所有改动先推到自己的 fork
+  （如 `2384418321/codearts2api`）的独立分支，再向上游 `zhuweiyou/codearts2api` 发起 Pull Request，
+  **每一次**都如此；不得直推 `zhuweiyou` 的 `main` 或任何分支，也不得直接合并 `main`。
 - 本项目是**薄胶水**：不复制上游业务逻辑、不 fork 上游。遇到「上游怎么做的」先看上游，
   本项目只负责把宿主环境就位与对外接口。
 
