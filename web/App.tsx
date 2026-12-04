@@ -48,6 +48,21 @@ export default function App() {
     setMobileMenuOpen(false)
   }, [view, location.pathname])
 
+  // 上游「网页登录」按钮只负责在服务器开浏览器，不会打开查看入口；
+  // 这里在用户点击的同一手势内自动新开受会话保护的 noVNC 标签，免手动找窗口。
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const btn = (event.target as HTMLElement | null)?.closest?.("button")
+      if (!btn) return
+      const label = (btn.textContent || "").replace(/\s+/g, "")
+      if (label === "网页登录" || label === "浏览器登录") {
+        window.open("/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/", "_blank", "noopener")
+      }
+    }
+    document.addEventListener("click", onClick, true)
+    return () => document.removeEventListener("click", onClick, true)
+  }, [])
+
   useEffect(() => {
     if (!menuOpen) return
     const onDown = (event: MouseEvent) => {
