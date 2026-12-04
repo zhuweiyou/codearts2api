@@ -9,7 +9,6 @@
  *    真正的语义校验与入库仍在上游（today.addAccount / account.create mode=cookie）。
  */
 import { spawn, type ChildProcess } from "node:child_process"
-import { readFileSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -131,6 +130,12 @@ async function waitForDevtoolsPort(proc: ChildProcess, timeoutMs: number): Promi
       cleanup()
       reject(new Error("浏览器进程提前退出"))
     }
+    // spawn 失败（如缺少 Chromium/ENOENT）会发 error；不监听会成为未捕获异常崩进程。
+    const onError = (err: Error) => {
+      cleanup()
+      reject(new Error(`无法启动浏览器：${err.message}（请安装 Chromium 或设置 ZCODE_CHROME_PATH）`))
+    }
+    proc.once("error", onError)
     const timer = setInterval(() => {
       if (Date.now() > deadline) {
         cleanup()
@@ -141,6 +146,7 @@ async function waitForDevtoolsPort(proc: ChildProcess, timeoutMs: number): Promi
       clearInterval(timer)
       proc.stderr?.off("data", onData)
       proc.off("exit", onExit)
+      proc.off("error", onError)
     }
     proc.stderr?.on("data", onData)
     proc.once("exit", onExit)

@@ -60,8 +60,10 @@ export function BrowserLoginPanel() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ realm }),
     }).catch(() => {})
+    let ticking = false
     timerRef.current = window.setInterval(async () => {
-      if (!alive) return
+      if (!alive || ticking) return
+      ticking = true
       try {
         const shot = await fetch(`/admin/browser-login/screenshot?realm=${realm}`, { credentials: "same-origin" }).then(
           (r) => r.json(),
@@ -86,6 +88,8 @@ export function BrowserLoginPanel() {
         }
       } catch {
         // 忽略单次失败，下轮继续
+      } finally {
+        ticking = false
       }
     }, 1200)
     return () => {

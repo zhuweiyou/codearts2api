@@ -35,6 +35,14 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  // 登录成功等事件触发软刷新：重挂载路由页以重新拉取账号/积分。
+  useEffect(() => {
+    const onRefresh = () => setRefreshKey((k) => k + 1)
+    window.addEventListener("codearts2api:refresh-accounts", onRefresh)
+    return () => window.removeEventListener("codearts2api:refresh-accounts", onRefresh)
+  }, [])
   const themeWrapRef = useRef<HTMLSpanElement | null>(null)
   const actionsRef = useRef<HTMLDivElement | null>(null)
   const moreRef = useRef<HTMLButtonElement | null>(null)
@@ -141,16 +149,19 @@ export default function App() {
           if (realm) window.dispatchEvent(new CustomEvent("c2a-browser-login", { detail: { realm } }))
         }
         const root = ta.getRootNode()
-        const cancel = deepAll("button").find(
-          (b) => /取消/.test(b.textContent || "") && b.getRootNode() === root,
-        )
+        const cancel = deepAll("button").find((b) => /取消/.test(b.textContent || "") && b.getRootNode() === root)
         if (cancel) {
           ;(cancel as HTMLElement).click()
           break
         }
       }
     })
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["placeholder"] })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["placeholder"],
+    })
 
     return () => {
       document.removeEventListener("click", onClick, true)
@@ -287,7 +298,9 @@ export default function App() {
         </div>
       </header>
       <main className="c2a-main">
-        <Suspense fallback={<div className="c2a-suspense">加载中…</div>}>{routeEl}</Suspense>
+        <Suspense key={refreshKey} fallback={<div className="c2a-suspense">加载中…</div>}>
+          {routeEl}
+        </Suspense>
       </main>
       <nav className="c2a-bottom-nav" aria-label="底部导航">
         {NAV.map((item) => (

@@ -425,7 +425,8 @@ export function createCallerGate(options: any = {}) {
       }
     }
 
-    const model = stripModelRate(parsed?.model)
+    // model 非字符串（{} / null / 数字）时不做费率剥离，交给 entry.match 走正常错误分支，避免 TypeError→500。
+    const model = typeof parsed?.model === "string" ? stripModelRate(parsed.model) : undefined
     const verdict = entry.match(model)
     if (!verdict.allowed) {
       return {

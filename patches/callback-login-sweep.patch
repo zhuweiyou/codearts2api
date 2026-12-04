@@ -1,18 +1,14 @@
 --- a/lib/jet-hub-rpc.js
 +++ b/lib/jet-hub-rpc.js
-@@ -2637,6 +2637,51 @@
+@@ -2663,6 +2663,32 @@
       */
      const magicrewBrowserLoginPendingAt = new Map();
      /**
-+     * 全渠道「登录中止」占位收口（本项目补丁·彻底版）。
-+     * 上游 account.create 先登记占位再返回 loginUrl；各渠道放弃登录后占位残留成
-+     * 「凭据未配置/有效期未知」幽灵卡片。上游自带 sweep 只覆盖部分渠道且依赖内存
-+     * pendingAt（重启即失忆）。这里对**每个渠道**的列表统一收口：
-+     * 在途登录（上游 inFlight / officeace pending）绝不碰；有凭据=真账号绝不碰；
-+     * 首次见到记时，超 20min 仍无凭据才删。重启后靠 firstSeen 重新计时，不留永久幽灵。
++     * [c2a patch] 全渠道登录中止占位收口（三态保护版）。
++     * 仅当 loginCredentialLanded 确证 'no' 且 createdAt 超 TTL 才删；
++     * 'unknown'（读失败/旧格式/备份缺凭据）一律保留，避免不可逆误删。
 +     */
 +    const PLACEHOLDER_PENDING_TTL_MS = 20 * 60 * 1000;
-+    const placeholderFirstSeen = new Map();
 +    async function sweepAbandonedPlaceholderLogins(provider, now = Date.now) {
 +        const swept = [];
 +        let accounts;
@@ -24,25 +20,10 @@
 +        for (const entry of accounts) {
 +            if (magicrewBrowserLoginInFlight.has(entry.id)) continue;
 +            if (pendingOfficeAceState.has(entry.id)) continue;
-+            let hasCred = false;
-+            try {
-+                const resolved = await ctx.credentials.resolve(credentialRef(entry.credentialRef));
-+                hasCred = resolved !== undefined && String(resolved.value ?? "").trim() !== "";
-+            } catch {
-+                hasCred = false;
-+            }
-+            if (hasCred) {
-+                placeholderFirstSeen.delete(entry.id);
-+                continue;
-+            }
-+            const at = now();
-+            const first = placeholderFirstSeen.get(entry.id);
-+            if (first === undefined) {
-+                placeholderFirstSeen.set(entry.id, at);
-+                continue;
-+            }
-+            if (at - first <= PLACEHOLDER_PENDING_TTL_MS) continue;
-+            placeholderFirstSeen.delete(entry.id);
++            const landed = await loginCredentialLanded(entry.id);
++            if (landed !== "no") continue;
++            const created = Number(entry.createdAt) || 0;
++            if (!created || now - created <= PLACEHOLDER_PENDING_TTL_MS) continue;
 +            await pool.removeAccount(entry.id).catch(() => undefined);
 +            swept.push(entry.id);
 +        }
@@ -52,7 +33,7 @@
       * 百智云「补登录态」在途表（2026-11-02）。
       *
       * ⚠️ **不能**复用 `magicrewBrowserLoginInFlight`：那张表的语义是「占位账号
-@@ -4148,6 +4193,7 @@
+@@ -4174,6 +4200,7 @@
                      || req.provider === BAIZHI.id) {
                      await sweepAbandonedMagicrewBrowserLogins();
                  }
