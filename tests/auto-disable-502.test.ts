@@ -147,7 +147,10 @@ test("支持配置连续 502 阈值与关闭开关", async (t) => {
     },
   })
 
-  // 第 1 次 502 不触发，第 2 次连续 502 才触发禁用
+  // 第 1 次 502 不触发；成功请求清空计数后，下一次仍按第 1 次计
+  assert.equal(await withThreshold.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), false)
+  assert.deepEqual(disabledIds, [])
+  withThreshold.resetAccountCounter("acc-t")
   assert.equal(await withThreshold.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), false)
   assert.deepEqual(disabledIds, [])
   assert.equal(await withThreshold.disableAccountOn502({ accountId: "acc-t", reason: "HTTP 502" }), true)

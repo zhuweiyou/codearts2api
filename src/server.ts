@@ -105,6 +105,7 @@ export async function createHttpServer(host, options: any = {}) {
     logger,
     onHttp502Account: ({ provider, accountId, error }) =>
       autoDisable502.disableAccountOn502({ provider, accountId, reason: `积分查询返回 502：${error}` }),
+    onAccountSuccess: ({ accountId }) => autoDisable502.resetAccountCounter(accountId),
   })
   await creditsCache.load()
   const adminAuthEnabled = options.adminAuth !== false
@@ -369,6 +370,8 @@ export async function createHttpServer(host, options: any = {}) {
                 provider,
                 reason: `账号测试返回 502：${msg}`,
               })
+            } else if (val?.ok === true) {
+              autoDisable502.resetAccountCounter(rpcPayload.accountId)
             }
           } catch {
             /* 忽略非 JSON 响应 */

@@ -241,6 +241,8 @@ export interface RaccoonProxyPoolOptions {
   balanceThrottleTtlMs?: number
   resolveCredential?: (ref: string) => Promise<string | undefined>
   onRaccoonHttp502?: (info: { accessToken: string; url: string }) => Promise<unknown> | unknown
+  /** 代理转发成功（2xx/3xx/4xx，非 5xx）时回调，用于清空账号的连续 502 计数。 */
+  onRaccoonSuccess?: (info: { accountId?: string; url: string }) => void
   transport?: (
     input: FetchInput,
     init: RequestInit | undefined,
@@ -1013,6 +1015,8 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
         }
         if (response.status < 500) {
           recordSuccess(entry.id, Math.max(0, now() - startedAt))
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          options.onRaccoonSuccess?.({ accountId, url })
         }
         return response
       } catch (error) {

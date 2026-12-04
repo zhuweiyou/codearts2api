@@ -50,6 +50,8 @@ export interface CreditsCacheOptions {
   ttlMs?: number
   now?: () => number
   onHttp502Account?: (info: { provider: string; accountId: string; error: string }) => Promise<unknown> | unknown
+  /** 上游账号查询成功时回调，用于清空该账号的连续 502 计数。 */
+  onAccountSuccess?: (info: { provider: string; accountId: string }) => void
   logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void }
 }
 
@@ -241,6 +243,7 @@ export function createCreditsCacheService(options: CreditsCacheOptions): Credits
               lastAttemptAt: ts,
             }
             providerEntry.accounts[accountId] = updated
+            options.onAccountSuccess?.({ provider, accountId })
             return {
               ...rawRow,
               cachedAt: ts,

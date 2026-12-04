@@ -248,6 +248,9 @@ export async function createHost() {
     logger: ctx.logger,
     resolveCredential: credentialResolver,
     onRaccoonHttp502: (info) => autoDisable502.disableRaccoonByTokenOn502(info),
+    onRaccoonSuccess: ({ accountId }) => {
+      if (accountId) autoDisable502.resetAccountCounter(accountId)
+    },
   })
   await raccoonProxyPool.load()
   const restoreRaccoonFetch = raccoonProxyPool.installGlobalFetchHook()
