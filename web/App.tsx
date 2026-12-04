@@ -51,12 +51,24 @@ export default function App() {
   // 上游「网页登录」按钮只负责在服务器开浏览器，不会打开查看入口；
   // 这里在用户点击的同一手势内自动新开受会话保护的 noVNC 标签，免手动找窗口。
   useEffect(() => {
+    // 浏览器登录类渠道（服务器起 Chromium）：会话中「新建账号 / 网页登录」都应自动
+    // 打开受保护的 noVNC 登录窗口；回调式渠道（登录页在用户自己浏览器）不受影响。
+    const BROWSER_PROVIDERS = /百智云|超级麦吉|MagiCrew|MonkeyCode|Marvis|ZCode/
+    const openLoginView = () =>
+      window.open("/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/", "_blank", "noopener")
     const onClick = (event: MouseEvent) => {
       const btn = (event.target as HTMLElement | null)?.closest?.("button")
       if (!btn) return
       const label = (btn.textContent || "").replace(/\s+/g, "")
       if (label === "网页登录" || label === "浏览器登录") {
-        window.open("/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/", "_blank", "noopener")
+        openLoginView()
+        return
+      }
+      if (label === "新建账号") {
+        const heading = Array.from(document.querySelectorAll("h1,h2,h3"))
+          .map((node) => node.textContent || "")
+          .find((text) => text.includes("账号管理") && BROWSER_PROVIDERS.test(text))
+        if (heading) openLoginView()
       }
     }
     document.addEventListener("click", onClick, true)
