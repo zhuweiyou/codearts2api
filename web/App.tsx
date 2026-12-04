@@ -118,6 +118,15 @@ export default function App() {
           >
             <VersionBadge />
             <OAuthRelayFix />
+            <a
+              className="c2a-btn"
+              href="/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/"
+              target="_blank"
+              rel="noreferrer"
+              title="在浏览器里打开服务器上的登录窗口，完成扫码/授权"
+            >
+              登录窗口
+            </a>
             <span ref={themeWrapRef} className="c2a-inline-flex">
               <button
                 type="button"

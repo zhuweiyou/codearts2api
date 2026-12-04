@@ -214,6 +214,10 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)
   adminApi.use("/oauth-relay", adminGuard, oauthRelay.replayRouter)
   if (updateAdmin) adminApi.use("/update/api", adminGuard, updateAdmin.router)
+  // nginx auth_request 探针：仅已登录管理会话返回 200，用于保护 /admin/login-view/（noVNC）。
+  adminApi.get("/login-view-auth", adminGuard, (_request, response) => {
+    response.sendStatus(200)
+  })
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)
 
