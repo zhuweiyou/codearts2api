@@ -120,7 +120,7 @@ export default function App() {
       for (const ta of deepAll("textarea")) {
         const ph = ta.getAttribute("placeholder") || ""
         if (!/session_token|cURL|粘贴到这里|Cookie/i.test(ph)) continue
-        let container: HTMLElement | null = ta
+        let container: HTMLElement | null = ta as HTMLElement
         for (let i = 0; i < 8 && container?.parentElement; i += 1) {
           container = container.parentElement
           const cls = container.className?.toString() ?? ""
