@@ -65,7 +65,8 @@ jobs:
       - name: Build frontend (for /admin SPA tests)
         run: pnpm run build:web
       - name: Unit / UI tests (vp test)
-        run: pnpm exec vp test run
+        # 用 pnpm test 触发 pretest（应用上游补丁 + 构建前端），否则断言补丁行为的测试会红。
+        run: pnpm test
 
   tag:
     needs: test
