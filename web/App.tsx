@@ -13,17 +13,16 @@ import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
 import { BrowserLoginPanel } from "./components/BrowserLoginPanel"
 import { AccountNotesPanel } from "./components/AccountNotesPanel"
-import { VersionBadge } from "./components/VersionBadge"
+
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
 
-type ViewId = "overview" | "channels" | "callers" | "update"
+type ViewId = "overview" | "channels" | "callers"
 
 const NAV: { id: ViewId; label: string; title: string }[] = [
   { id: "overview", label: "总览", title: "网关状态、今日用量、趋势、渠道余额、积分收支、模型分布、自动签到" },
   { id: "channels", label: "渠道管理", title: "各渠道账号、聚合路由、网关、备份与恢复、网络与代理" },
   { id: "callers", label: "调用方", title: "分组白名单、分发 Key、按 Key / 模型的用量与调用记录" },
-  { id: "update", label: "版本与更新", title: "当前版本、最新 Release、更新日志与在线更新" },
 ]
 
 export default function App() {
@@ -226,7 +225,6 @@ export default function App() {
             id="c2a-actions"
             aria-label="后台操作"
           >
-            <VersionBadge />
             <OAuthRelayFix />
             <a
               className="c2a-btn"

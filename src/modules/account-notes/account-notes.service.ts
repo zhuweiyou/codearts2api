@@ -1,7 +1,7 @@
 /**
  * 账号备注（我们自己的存储，不改上游账号池）。
  *
- * 以「凭据 ref」（如 `RACCOON_ACCOUNT_C54253C2`）为键 —— 它唯一且稳定地标识一个账号，
+ * 以「凭据 ref」（形如 `RACCOON_ACCOUNT_XXXXXXXX`）为键 —— 它唯一且稳定地标识一个账号，
  * 并且**直接显示在渠道页账号卡片上**，前端注入时无需知道上游 accountId。
  */
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises"

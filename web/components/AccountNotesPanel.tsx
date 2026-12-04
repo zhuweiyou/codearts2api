@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react"
 /**
  * 渠道页账号卡片「备注」：与凭据同一行内联展示，就地编辑（无弹窗）。
  *
- * - 存储：<home>/account-notes.json（键 = 卡片上的凭据 ref，如 RACCOON_ACCOUNT_C54253C2）。
+ * - 存储：<home>/account-notes.json（键 = 卡片上的凭据 ref，形如 RACCOON_ACCOUNT_XXXXXXXX）。
  * - 长度：最多 10 个字符（任意字符，按码点截断，emoji 不会被切半）。
  * - 形态：无备注 → 一个低调的「+ 备注」；有备注 → 完整文字 + 小铅笔；点击才变输入框。
  */

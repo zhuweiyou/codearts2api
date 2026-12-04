@@ -24,7 +24,7 @@ import { send, sendAdmin, sendAdminJson } from "./http/security.ts"
 import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
-import { createUpdateController } from "./modules/update/update.controller.ts"
+
 import { createAccountNotes } from "./modules/account-notes/account-notes.service.ts"
 import {
   captureLoginScreenshot,
@@ -181,7 +181,7 @@ export async function createHttpServer(host, options: any = {}) {
   })
   const modelsService = createModelsService({ rpc: (method, payload) => adminRpc(method, payload, "models"), logger })
   const modelsAdmin = createModelsController({ service: modelsService })
-  const updateAdmin = options.updateService ? createUpdateController({ service: options.updateService }) : null
+
 
   const throttle = new LoginThrottle()
   const { proxyToGateway } = createGatewayController({
@@ -268,7 +268,6 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/dashboard/api",
       "/admin/models/api",
       "/admin/oauth-relay",
-      "/admin/update/api",
       "/admin/raccoon-proxy/api",
     ],
     adminGuard,
@@ -278,13 +277,11 @@ export async function createHttpServer(host, options: any = {}) {
   // 调用方管理：只路由 API（/admin/callers/api）。页面由前端 SPA 提供，
   // 避免 caller-admin 里的旧独立页（PAGE_PATH=/admin/callers）抢先响应 SPA 路由。
   const adminApi = express.Router()
-  // 我们的管理端 POST 需要 JSON body（本服务没有 express.json()）。
-  adminApi.use(jsonBody())
   adminApi.use("/callers/api", adminGuard, callerAdmin.router)
   adminApi.use("/dashboard/api", adminGuard, dashboardAdmin.router)
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)
   adminApi.use("/oauth-relay", adminGuard, oauthRelay.replayRouter)
-  if (updateAdmin) adminApi.use("/update/api", adminGuard, updateAdmin.router)
+
   // nginx auth_request 探针：仅已登录管理会话返回 200，用于保护 /admin/login-view/（noVNC）。
   adminApi.get("/login-view-auth", adminGuard, (_request, response) => {
     response.sendStatus(200)
@@ -294,7 +291,7 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.get("/account-notes", adminGuard, async (_request: any, response: any) => {
     sendAdminJson(response, 200, { notes: await accountNotes.list() })
   })
-  adminApi.post("/account-notes", adminGuard, async (request: any, response: any) => {
+  adminApi.post("/account-notes", adminGuard, jsonBody(), async (request: any, response: any) => {
     const ref = String(request.body?.ref ?? "").trim()
     const note = String(request.body?.note ?? "")
     try {
@@ -333,7 +330,7 @@ export async function createHttpServer(host, options: any = {}) {
     }
   }
 
-  adminApi.post("/browser-login", adminGuard, (request: any, response: any) => {
+  adminApi.post("/browser-login", adminGuard, jsonBody(), (request: any, response: any) => {
     const realm = request.body?.realm
     if (!validRealm(realm)) {
       sendAdminJson(response, 400, { error: "realm 必须是 today / todayintl / doubao" })
@@ -370,7 +367,7 @@ export async function createHttpServer(host, options: any = {}) {
   })
 
   // 内嵌登录画面：转发点击/按键（扫码一般不需要；用于「同意并继续」等按钮）
-  adminApi.post("/browser-login/input", adminGuard, async (request: any, response: any) => {
+  adminApi.post("/browser-login/input", adminGuard, jsonBody(), async (request: any, response: any) => {
     const realm = request.body?.realm
     if (!validRealm(realm)) {
       sendAdminJson(response, 400, { error: "realm 不合法" })

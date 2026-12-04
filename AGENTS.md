@@ -5,9 +5,6 @@
 
 ## 快速规则（先看这里）
 
-- **开发前先拉取最新仓库**：每次开发新功能或修复 bug 之前，都要先从
-  `https://github.com/zhuweiyou/codearts2api` 拉取最新代码（`git fetch origin` 后更新本地分支，
-  注意保留本地未提交的改动），确保基于最新代码开始工作。
 - **运行环境**：Node.js `^22.19.0 || ^24.11.0 || >=26.0.0`（与 vite-plus 等依赖 engines 取交集；建议 24 LTS ≥24.11）；包管理器用 **pnpm 11**
   （`corepack enable` 即可，仓库含 `pnpm-lock.yaml`）。⚠️ **不要用 npm 安装**：上游
   `dsh-providers-hub` 是 git 依赖、自带 pnpm-lock 锁定 `@deepseek-ai/dsh-*`；npm 不读上游
@@ -20,9 +17,6 @@
 - 上游契约（端点路径、RPC 信封、slot 名、inject 列表）集中在 `src/core/upstream.ts` 与
   `src/host/host.ts`，命中漂移时优先改这两处，而不是复制上游逻辑。
 - 未经明确指示，**不要** `git commit` / `git push`。
-- **推送到 `zhuweiyou/codearts2api` 一律走 PR，禁止直接 push**：所有改动先推到自己的 fork
-  （如 `2384418321/codearts2api`）的独立分支，再向上游 `zhuweiyou/codearts2api` 发起 Pull Request，
-  **每一次**都如此；不得直推 `zhuweiyou` 的 `main` 或任何分支，也不得直接合并 `main`。
 - 本项目是**薄胶水**：不复制上游业务逻辑、不 fork 上游。遇到「上游怎么做的」先看上游，
   本项目只负责把宿主环境就位与对外接口。
 
@@ -69,6 +63,17 @@ basename=`/admin`）。`web/api/upstream.tsx` 用**桩 ctx** 调上游 `apply()`
 会把它们内联进 `dist/`，Node 运行期不 `require`。运行期 `dependencies` 是 `express` 与
 `@deepseek-ai/*`、`dsh-providers-hub`。详见文末「## 依赖划分（前端全部打进 dist）」。
 
+### 渠道运维模块
+
+- `src/modules/raccoon-proxy/`：Raccoon（商汤）代理池。`proxy-transport.ts` 负责 HTTP/HTTPS/
+  SOCKS5/SOCKS5H 传输，`raccoon-balance-throttle.ts` 负责余额端点节流，`raccoon-proxy.service.ts`
+  负责代理配置、健康判定与按账号分配；配置落在 `<home>/raccoon-proxy-pool.json`。
+- `src/modules/credits-cache/`：积分查询缓存。默认 10 分钟 TTL，支持失败回退与全量/子集查询区分，
+  缓存落在 `<home>/credits-cache.json`。
+- `src/modules/auto-disable/auto-disable-502.service.ts`：连续 HTTP 502 后自动停用账号。默认阈值
+  为 1，支持 `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD`（1–10）与
+  `CODEARTS2API_AUTO_DISABLE_502_ENABLED=0` 开关。
+
 > ⚠️ `@deepseek-ai/dsh-commands` 是**故意**钉在依赖里的（`commands` 服务是空对象，几乎不 import），
 > 作用只是挡住包管理器的自动 peer 安装：DSH 基础包之间是**精确** peer，新旧混装会在 `pnpm install` 直接
 > ERESOLVE。规矩是 **`@deepseek-ai/dsh-*` 必须整族同版本**。
@@ -87,32 +92,33 @@ web/                       # 前端（Vite root，源码根）
   pages/                   # 页面组件（仅 index.tsx 为页面，页面私有组件与 index 同级内聚）
     overview/   index.tsx · sections.tsx · Card/Cards/Section/ProviderHead.tsx · format.ts · Overview.module.less
     callers/    index.tsx · Section · GroupsTab/KeysTab/UsageTab/RecordsTab · DaysDropdown/FormModal/SecretModal · Callers.module.less
-    channels/   index.tsx · ModelsPanel · ModelsPanelHost · ModelsPanel.module.less
-    update/     index.tsx · index.module.less（版本、Release 日志、代理与在线更新）
+    channels/   index.tsx · ModelsPanel · ModelsPanelHost · RaccoonProxyPool · CreditsStaleBadge · MobileProviderPicker
 
 src/                       # 后端（Node / Express，TypeScript，按职责分层）
   index.ts                 进程入口：配置 → 装配 → 监听 → 信号退出
   server.ts                Express 应用装配（路由挂载）
-  config/env.ts            环境变量解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH）
+  config/env.ts            核心进程配置解析（PORT/HOST/PROXY_GATEWAY/ADMIN_AUTH；C2A_* 由上游处理）
   core/                    home · logger · upstream(契约) · connection · errors · types · fs-store
   host/host.ts             上游宿主装配（五服务 + 装插件 + 契约核对）★核心
   http/                    body · security · request · respond · error（HTTP 基础设施/适配）
   modules/                 领域模块（controller=HTTP 适配，service=业务）
     auth/                  auth.service · login.controller
+    auto-disable/          auto-disable-502.service.ts
     callers/               callers.service · callers.controller
     caller-gate/           caller-gate.service（鉴权/白名单） · usage-recorder.service（用量记账）
+    credits-cache/         credits-cache.service.ts
     dashboard/             dashboard.service · dashboard.controller
     models/                models.service · models.controller
     oauth-relay/           oauth-relay.service · oauth-relay.controller
+    raccoon-proxy/         proxy-transport · raccoon-balance-throttle · controller/service
     gateway/               gateway.service · gateway.controller · gateway-key.service
-    update/                update-source · update-service · update.controller（版本检查、代理、构建与 Hook）
     frontend/              frontend.controller
 
 tests/                     # 行为/UI 测试（Vitest，*.test.{ts,tsx}；组件用 jsdom）
 vite.config.ts             # vp 配置：root=web、全局 fmt/lint/test/build、alias（路由为显式 routes.tsx）
 tsconfig.json
-scripts/                   版本标记、在线更新 Hook、升级上游等脚本
-Dockerfile  README.md  AGENTS.md
+scripts/                   升级上游等脚本
+Dockerfile  Dockerfile.browser  docker/  README.md  AGENTS.md
 ```
 
 ## 安装、配置与运行
@@ -152,42 +158,25 @@ pnpm run format:check                          # = vp fmt --check .
 | `DSH_OPENAI_GATEWAY_PORT`    | `8326`            | 插件网关端口（只绑 `127.0.0.1`，见下）                                            |
 | `DSH_OPENAI_GATEWAY_ENABLED` | `1`               | 置 `0/false/off/no` 则**强制停用**网关（面板开关会显示被 env 阻止，且无法再打开） |
 | `DSH_OPENAI_GATEWAY_API_KEY` | 自动生成          | 网关 Bearer Key，优先于文件                                                       |
-| `CODEARTS2API_VERSION`       | Git tag / 包版本   | 构建期版本覆盖；Docker/CI 用 build arg 注入，运行期不参与更新检查               |
-| `CODEARTS2API_UPDATE_HOOK`   | 系统 Hook 路径     | 在线更新切换程序；设为空字符串时只构建、不自动切换                             |
-| `CODEARTS2API_UPDATE_SUDO`   | **开**            | 置 `0` 则直接以当前用户执行 Hook（仅限已以 root 运行）                           |
 | `C2A_NETWORK_CONFIG`         | `<home>/network.yaml` | 渠道级网络与代理配置文件路径（主推挂卷到 `/data/network.yaml`）               |
 | `C2A_PROXY_DEFAULT`          | 留空（直连）      | 全局默认代理（支持 `http`/`https`/`socks5`/`socks5h`/`direct`）                  |
 | `C2A_PROXY_<CHANNEL>`        | 留空（继承默认）  | 覆盖指定支持渠道的代理（如 `C2A_PROXY_GEMINI=socks5://192.168.1.10:7897`）        |
+| `C2A_PROXY_<CHANNEL>_ACCOUNT_<ID>` | 留空（继承渠道） | 覆盖指定账号的代理；目前按上游支持范围生效                                      |
 | `C2A_NO_PROXY`               | 内置回环          | 额外直连例外（逗号分隔域名/后缀/IPv4 CIDR，内置回环始终生效）                     |
+| `C2A_HTTP_CONNECT_TIMEOUT_MS` | `15000`          | 网络代理连接超时（毫秒）                                                          |
+| `C2A_HTTP_TLS_TIMEOUT_MS`    | `15000`           | TLS 握手超时（毫秒）                                                              |
+| `C2A_HTTP_KEEPALIVE_TIMEOUT_MS` | `30000`        | 连接池 keep-alive 超时（毫秒）                                                    |
+| `C2A_HTTP_MAX_CONNECTIONS`   | `32`              | 每个代理连接池最大连接数                                                          |
+| `CODEARTS2API_CREDITS_CACHE_TTL_MS` | `600000`    | 积分查询缓存 TTL（毫秒，默认 10 分钟）                                            |
+| `CODEARTS2API_AUTO_DISABLE_502_ENABLED` | `1`      | 是否在连续 HTTP 502 后自动停用账号（`0/false/off/no` 关闭）                       |
+| `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD` | `1`    | 连续 502 次数阈值（1–10）                                                         |
 | `LOG_LEVEL`                  | `info`            | `silent` / `error` / `info` / `debug`                                             |
 
 ### 状态目录
 
 状态全放在自己的目录（默认 `~/.codearts2api`），**不读写** `~/.dsh`，可以与 DSH 共存。
-在线更新额外使用 `<home>/update-config.json`（代理）、`<home>/update-state.json`（状态）、
-`<home>/update-job.json`（当前任务）、`<home>/update-task-lock.sqlite`（跨进程更新锁）与
-`<home>/updates/`（暂存构建）；这些文件同样按敏感状态对待。
-
-### 在线更新与版本
-
-`web/pages/update` 与 `src/modules/update` 实现「检查 Release → 查看日志 → 代理下载 →
-隔离构建 → Hook 切换 → 健康检查 / 回滚」。默认代理是 `https://gh-proxy.com/`，同时作用于
-GitHub API、仓库克隆和上游 Git 依赖；只接受稳定版 Release。页面在工作阶段每 2 秒轮询状态，
-重启导致请求断开后也能显示最终结果。
-
-版本在构建时由 `scripts/version.mjs` 写入被忽略的 `src/generated/version.ts`，优先级为
-`CODEARTS2API_VERSION` > Git tag > `package.json`。Docker 提供同名 `ARG`，发布工作流把
-`docker/metadata-action` 的版本传入构建；运行镜像缺少源码构建输入时只允许检查更新。
-
-源码部署的一键切换 Hook 是 `scripts/codearts2api-update-apply.sh`，根配置示例为
-`scripts/codearts2api-update.env.example`。安装与最小 sudoers 规则见
-[`README.md`](README.md#启用一键更新与重启)。Hook 的安全边界：
-
-- 根配置固定 `appRoot`、`home`、服务名和本机健康检查地址，用户可写的 job 必须逐项匹配；
-- 暂存目录必须位于 `<home>/updates`，构建产物与顶层符号链接会被校验；
-- 先进入独立 systemd scope，再停止服务；`<appRoot>/data` 随新目录保留；
-- 新目录健康检查失败时恢复备份目录与数据，并再次重启旧版本；
-- sudoers **只能授权 Hook 文件本身**，不能授权 `systemctl`、`bash` 或通配 root 命令。
+账号池/凭据/网关 Key 分别使用 `jet-hub/state.json`、`.credentials.yaml`、`openai-gateway/api-key`；
+Raccoon 代理池与积分缓存分别是 `raccoon-proxy-pool.json`、`credits-cache.json`。
 
 ### 从 DSH 或旧版本迁移账号
 
@@ -464,14 +453,12 @@ server {
 备份往返、网关启停（含端口真实释放）、模型 / 供应商开关、`/v1/*` 反代（含鉴权不被绕过、
 网关不可达时的错误信封）、SSE 流式、状态目录隔离（不污染 `~/.dsh`）、凭据可读性、
 关闭后无残留文件监听、**图片输入**（附件服务装配、落盘往返与内容寻址、mime 硬校验、
-外部链接被拒、坏图报可读错）、**在线更新**（版本优先级、代理 URL、稳定版比较、隔离构建、并发拒绝、
-管理 API 鉴权、运行时镜像降级）、部署 Hook（job 越权拒绝、数据保留、成功切换、健康检查失败回滚）。
+外部链接被拒、坏图报可读错）。
 **前端 UI（jsdom + @testing-library）**：OAuth 中继改写（window.open / anchor href / `.dim-jh-loginLink` 文本 /
 addedNode / characterData / 端口越界 / 幂等）、「回调修复」交互（loopback 提交、relay→loopback 还原、
 越界端口禁用、Esc 关闭、busy 时 Esc 不关）、日期下拉外部点击关闭、「查询」不吞点击、FormModal（Esc / 遮罩 / 首焦）、
-SecretModal（Esc 不关且 onClose 不被调用）、主题与自动刷新**存储 key 迁移**（c2→c2a）；以及 callers/overview 格式化纯逻辑测试；
-`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。更新页覆盖版本入口、Release 日志、代理保存、确认更新、
-运行镜像禁用与更新阶段轮询。
+SecretModal（Esc 不关且 onClose 不被调用）、主题与调用方偏好的 localStorage 读写（旧 c2 key 不再迁移）；以及 callers/overview 格式化纯逻辑测试；
+Raccoon 代理池/代理传输、积分缓存、HTTP 502 自动禁用；`caller-gate.test.ts` 覆盖用量日志耗时从请求进入时算起。
 
 ### 设计决策：外部图片 URL 为什么被拒
 
