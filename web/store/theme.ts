@@ -9,21 +9,11 @@ export const THEMES = [
 ] as const
 
 const KEY = "c2a-theme"
-const KEY_LEGACY = "c2-theme" // 旧 key，兼容改名前的已保存偏好
 
 function readTheme(): ThemeId {
   try {
     const ls = window.localStorage
-    let v = ls.getItem(KEY)
-    if (v === null) {
-      // 迁移旧 key：老用户已保存的主题不丢
-      const old = ls.getItem(KEY_LEGACY)
-      if (old === "light" || old === "dark") {
-        ls.setItem(KEY, old)
-        ls.removeItem(KEY_LEGACY)
-        v = old
-      }
-    }
+    const v = ls.getItem(KEY)
     return v === "light" || v === "dark" ? v : "auto"
   } catch {
     return "auto"
@@ -48,7 +38,6 @@ export const useThemeStore = create<ThemeState>((set) => ({
       const ls = window.localStorage
       if (theme === "auto") ls.removeItem(KEY)
       else ls.setItem(KEY, theme)
-      ls.removeItem(KEY_LEGACY) // 写新 key 后清掉旧 key
     } catch {
       /* ignore */
     }
