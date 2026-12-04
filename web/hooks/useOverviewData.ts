@@ -8,6 +8,8 @@ const MIN_REFRESH_MS = 600
 
 let cachedSnapshot: any = null
 let inflight: { controller: AbortController; promise: Promise<any>; fresh: boolean } | null = null
+// 多个组件共享同一次快照请求；只有「最后一个订阅者」卸载时才允许 abort，避免误伤他人请求。
+let subscribers = 0
 
 function isAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError"
@@ -35,6 +37,8 @@ function requestSnapshot(fresh: boolean): Promise<any> {
 }
 
 function cancelSnapshotRequest() {
+  // 仍有其它订阅者时不要 abort（共享请求，误伤会导致别的面板刷新失败）。
+  if (subscribers > 0) return
   inflight?.controller.abort()
   inflight = null
 }
@@ -77,6 +81,7 @@ export function useOverviewData(active: boolean) {
 
   useEffect(() => {
     if (!active) return
+    subscribers += 1
     void load(false)
     if (timer.current === null) {
       timer.current = window.setInterval(() => {
@@ -84,6 +89,7 @@ export function useOverviewData(active: boolean) {
       }, REFRESH_MS)
     }
     return () => {
+      subscribers = Math.max(0, subscribers - 1)
       if (timer.current !== null) {
         clearInterval(timer.current)
         timer.current = null
