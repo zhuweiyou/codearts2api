@@ -7,7 +7,7 @@
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises"
 import { join, dirname } from "node:path"
 
-const MAX_NOTE_LEN = 120
+const MAX_NOTE_LEN = 10
 
 export interface AccountNotes {
   list(): Promise<Record<string, string>>
@@ -45,7 +45,8 @@ export function createAccountNotes({ home }: { home: string }): AccountNotes {
     async set(ref: string, note: string) {
       const key = String(ref ?? "").trim()
       if (key.length === 0 || key.length > 128) throw new Error("ref 不合法")
-      const value = String(note ?? "").trim().slice(0, MAX_NOTE_LEN)
+      // 按码点截断（emoji 等代理对不会被切成半个），任意字符均可。
+      const value = Array.from(String(note ?? "").trim()).slice(0, MAX_NOTE_LEN).join("")
       const map = await readAll()
       if (value.length === 0) delete map[key]
       else map[key] = value

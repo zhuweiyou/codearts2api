@@ -16,7 +16,7 @@ import { createCallersService } from "./modules/callers/callers.service.ts"
 import { createDashboardController } from "./modules/dashboard/dashboard.controller.ts"
 import { createAdminGuard } from "./http/admin-guard.ts"
 import { createAuthRouter } from "./modules/auth/login.controller.ts"
-import { readBody } from "./http/body.ts"
+import { readBody, jsonBody } from "./http/body.ts"
 import { serveFrontend } from "./modules/frontend/frontend.controller.ts"
 import { createGatewayController } from "./modules/gateway/gateway.controller.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
@@ -278,6 +278,8 @@ export async function createHttpServer(host, options: any = {}) {
   // 调用方管理：只路由 API（/admin/callers/api）。页面由前端 SPA 提供，
   // 避免 caller-admin 里的旧独立页（PAGE_PATH=/admin/callers）抢先响应 SPA 路由。
   const adminApi = express.Router()
+  // 我们的管理端 POST 需要 JSON body（本服务没有 express.json()）。
+  adminApi.use(jsonBody())
   adminApi.use("/callers/api", adminGuard, callerAdmin.router)
   adminApi.use("/dashboard/api", adminGuard, dashboardAdmin.router)
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)

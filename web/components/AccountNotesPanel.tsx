@@ -1,17 +1,17 @@
 import { useEffect, useRef } from "react"
 
 /**
- * 渠道页账号卡片「备注」：就地编辑（无弹窗），保存到我们自己的存储
- * （<home>/account-notes.json，键 = 卡片上显示的凭据 ref，如 CODEARTS_ACCOUNT_44C17DA9）。
+ * 渠道页账号卡片「备注」：与凭据同一行内联展示，就地编辑（无弹窗）。
  *
- * 注入点：上游账号卡片的 `dim-jh-metaRow`（含「凭据 xxx」那一行），
- * 在其后插入备注行；ref 从同一行里的 <code> 元素精确取（避免取到整行文本）。
+ * - 存储：<home>/account-notes.json（键 = 卡片上的凭据 ref，如 RACCOON_ACCOUNT_C54253C2）。
+ * - 长度：最多 10 个字符（任意字符，按码点截断，emoji 不会被切半）。
+ * - 形态：无备注 → 一个低调的「+ 备注」；有备注 → 完整文字 + 小铅笔；点击才变输入框。
  */
 const REF_RE = /^[A-Z0-9_]{3,}_ACCOUNT_[A-Z0-9]{4,}$/
+const MAX_LEN = 10
 
 export function AccountNotesPanel() {
   const notesRef = useRef<Record<string, string>>({})
-  const editingRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -51,76 +51,128 @@ export function AccountNotesPanel() {
     }
 
     const decorate = () => {
-      // 逐个账号卡片处理（class 含 dim-jh-accountCard）
       for (const card of deepAll("div")) {
         const cls = (card.className || "").toString()
         if (!cls.includes("dim-jh-accountCard")) continue
-        // 找凭据 ref：卡片内 <code> 元素文本
+        let code: Element | undefined
         let ref = ""
-        for (const code of Array.from(card.querySelectorAll("code"))) {
-          const txt = (code.textContent || "").trim()
+        for (const c of Array.from(card.querySelectorAll("code"))) {
+          const txt = (c.textContent || "").trim()
           if (REF_RE.test(txt)) {
+            code = c
             ref = txt
             break
           }
         }
-        if (!ref) continue
-        const existing = card.querySelector('[data-c2a-note="1"]')
+        if (!code || !ref) continue
+        if (card.querySelector('[data-c2a-note="1"]')) continue
+
         const note = notesRef.current[ref] ?? ""
-        if (existing) {
-          const input = existing.querySelector("input") as HTMLInputElement | null
-          const chip = existing.querySelector('[data-c2a-chip="1"]') as HTMLElement | null
-          if (chip) chip.textContent = note
-          if (input && document.activeElement !== input && input.value !== note) input.value = note
-          continue
-        }
-        // 注入备注行
-        const metaRow = Array.from(card.querySelectorAll("div")).find((d) =>
-          (d.className || "").toString().includes("dim-jh-metaRow"),
-        )
-        const host = metaRow ?? card
-        const wrap = document.createElement("div")
+        const wrap = document.createElement("span")
         wrap.setAttribute("data-c2a-note", "1")
-        wrap.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px"
-        const label = document.createElement("span")
-        label.style.cssText = "opacity:.7;font-size:12px"
-        label.textContent = "备注"
+        wrap.setAttribute("draggable", "false")
+        wrap.style.cssText =
+          "display:inline-flex;align-items:center;gap:6px;margin-left:10px;vertical-align:middle;font-size:12px;line-height:18px;white-space:nowrap;user-select:text;-webkit-user-select:text"
+        // ⚠️ 上游账号卡片是**可拖拽排序**的：在备注里选文字会触发 dragstart，把卡片拖走。
+        //    这里拦掉来自备注区域的拖拽与鼠标按下冒泡，文字选择仍可用。
+        wrap.addEventListener("mousedown", (event) => {
+          event.stopPropagation()
+        })
+        wrap.addEventListener("dragstart", (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+        })
+
         const chip = document.createElement("span")
-        chip.setAttribute("data-c2a-chip", "1")
         chip.style.cssText =
-          "font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(127,127,127,.18);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-        chip.textContent = note
-        chip.style.display = note ? "inline-block" : "none"
+          "max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 9px;border-radius:999px;background:rgba(127,127,127,.18)"
+
+        const edit = document.createElement("button")
+        edit.type = "button"
+        edit.className = "c2a-btn"
+        edit.textContent = "✎"
+        edit.title = "编辑备注"
+        edit.style.cssText =
+          "padding:0 6px;height:20px;font-size:12px;line-height:18px;opacity:.65;border-radius:6px"
+
         const input = document.createElement("input")
         input.type = "text"
-        input.maxLength = 120
-        input.placeholder = "写点备注…"
-        input.value = note
+        input.maxLength = MAX_LEN
+        input.placeholder = "备注"
         input.style.cssText =
-          "flex:1;min-width:140px;font-size:12px;padding:3px 8px;border-radius:6px;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit"
-        const commit = async () => {
-          const value = input.value.trim()
-          const saved = await save(ref, value)
-          chip.textContent = saved
-          chip.style.display = saved ? "inline-block" : "none"
-          if (input.value !== saved) input.value = saved
+          "width:96px;padding:1px 8px;font-size:12px;line-height:18px;border-radius:6px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;outline:none"
+
+        const paint = () => {
+          const value = notesRef.current[ref] ?? ""
+          chip.textContent = value
+          chip.style.display = value ? "inline-block" : "none"
+          edit.style.display = value ? "inline-flex" : "none"
+          edit.style.alignItems = "center"
         }
+
+        const startEdit = () => {
+          chip.style.display = "none"
+          edit.style.display = "none"
+          input.style.display = "inline-block"
+          input.value = notesRef.current[ref] ?? ""
+          input.focus()
+          input.select()
+        }
+        const stopEdit = (saveIt: boolean) => {
+          input.style.display = "none"
+          if (saveIt) {
+            const value = input.value.trim()
+            void save(ref, value).then(() => {
+              paint()
+              chip.style.display = notesRef.current[ref] ? "inline-block" : "none"
+              edit.style.display = notesRef.current[ref] ? "inline-flex" : "none"
+            })
+          } else {
+            paint()
+          }
+        }
+
+        edit.addEventListener("click", (event) => {
+          event.stopPropagation()
+          startEdit()
+        })
+        chip.addEventListener("click", (event) => {
+          // chip 文字只用于**选中/复制**，不进编辑（编辑走 ✎ 按钮）。
+          event.stopPropagation()
+        })
         input.addEventListener("keydown", (event) => {
           if (event.key === "Enter") {
             event.preventDefault()
-            void commit().then(() => input.blur())
-          }
-          if (event.key === "Escape") {
-            input.value = notesRef.current[ref] ?? ""
-            input.blur()
+            stopEdit(true)
+          } else if (event.key === "Escape") {
+            event.preventDefault()
+            stopEdit(false)
           }
         })
-        input.addEventListener("blur", () => void commit())
-        wrap.appendChild(label)
+        input.addEventListener("blur", () => stopEdit(true))
+        input.style.display = "none"
+
+        // 无备注时给一个低调的「+ 备注」入口
+        const addBtn = document.createElement("button")
+        addBtn.type = "button"
+        addBtn.className = "c2a-btn"
+        addBtn.textContent = "+ 备注"
+        addBtn.title = "添加备注（最多 10 字）"
+        addBtn.style.cssText =
+          "padding:0 8px;height:20px;font-size:12px;line-height:18px;opacity:.6;border-radius:999px;border:1px dashed rgba(127,127,127,.5)"
+
+        paint()
+        addBtn.style.display = note ? "none" : "inline-flex"
+        addBtn.addEventListener("click", (event) => {
+          event.stopPropagation()
+          startEdit()
+        })
+
         wrap.appendChild(chip)
+        wrap.appendChild(edit)
         wrap.appendChild(input)
-        host.appendChild(wrap)
-        editingRef.current = input
+        wrap.appendChild(addBtn)
+        code.insertAdjacentElement("afterend", wrap)
       }
     }
 
