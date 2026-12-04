@@ -34,7 +34,8 @@ export async function readAccountUsageToday(home: string): Promise<Record<string
     const accountId = parts.find((p) => /-[0-9a-f]{8}$/.test(p)) ?? parts[1]
     if (!accountId) continue
     const requests = Number(value?.requests) || 0
-    const tokens = (Number(value?.inputTokens) || 0) + (Number(value?.cacheReadTokens) || 0) + (Number(value?.outputTokens) || 0)
+    const tokens =
+      (Number(value?.inputTokens) || 0) + (Number(value?.cacheReadTokens) || 0) + (Number(value?.outputTokens) || 0)
     const slot = (byId[accountId] ??= { requests: 0, tokens: 0 })
     slot.requests += requests
     slot.tokens += tokens

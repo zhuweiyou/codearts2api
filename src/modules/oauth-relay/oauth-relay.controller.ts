@@ -328,7 +328,13 @@ export function createOAuthRelay(options: any = {}) {
       snippet = ""
     }
     logger?.info?.(`[oauth-relay] 重放 ${redactUrl(target)} → ${upstream.status}`)
-    sendJson(response, 200, { ok: upstream.ok, status: upstream.status, port: parsed.port, target: redactUrl(target), snippet })
+    sendJson(response, 200, {
+      ok: upstream.ok,
+      status: upstream.status,
+      port: parsed.port,
+      target: redactUrl(target),
+      snippet,
+    })
   }
 
   const relayRouter = express.Router()

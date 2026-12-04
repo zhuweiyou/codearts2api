@@ -183,7 +183,6 @@ export async function createHttpServer(host, options: any = {}) {
   const modelsService = createModelsService({ rpc: (method, payload) => adminRpc(method, payload, "models"), logger })
   const modelsAdmin = createModelsController({ service: modelsService })
 
-
   const throttle = new LoginThrottle()
   const { proxyToGateway } = createGatewayController({
     host,

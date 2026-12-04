@@ -7,7 +7,6 @@ import OverviewPage from "./pages/overview/index"
 const CallersPage = lazy(() => import("./pages/callers/index"))
 const ChannelsPage = lazy(() => import("./pages/channels/index"))
 
-
 export const routes: RouteObject[] = [
   { path: "/", element: <Navigate to="/overview" replace /> },
   { path: "/overview", element: <OverviewPage /> },
