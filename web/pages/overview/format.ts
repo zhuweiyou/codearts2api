@@ -12,6 +12,17 @@ export function fmtTokens(value: any): string {
   return fmt(amount)
 }
 
+/** 按 M（百万 tokens）格式化账号累计用量，例如 0M / <0.01M / 1.25M / 12.4M。 */
+export function fmtTokensM(value: any): string {
+  const amount = Number(value)
+  if (!Number.isFinite(amount) || amount <= 0) return "0M"
+  const m = amount / 1_000_000
+  if (m < 0.01) return "<0.01M"
+  if (m < 10) return m.toFixed(2) + "M"
+  if (m < 1000) return m.toFixed(1) + "M"
+  return Math.round(m) + "M"
+}
+
 export function fmtAmt(value: any): string {
   const amount = typeof value === "number" && Number.isFinite(value) ? value : 0
   if (Math.abs(amount - Math.round(amount)) < 0.005) return fmt(amount)

@@ -6,7 +6,7 @@ import { Card } from "./Card"
 import { Cards } from "./Cards"
 import { ProviderHead } from "./ProviderHead"
 import { Section } from "./Section"
-import { cacheHitRate, fmt, fmtAmt, fmtTokens, leftDays } from "./format"
+import { cacheHitRate, fmt, fmtAmt, fmtTokens, fmtTokensM, leftDays } from "./format"
 import styles from "./sections.module.less"
 
 /* ── 网关状态 ─────────────────────────────────────────────────── */
@@ -190,6 +190,7 @@ export function AccountsSection({ data }: { data: any }) {
               <th>状态</th>
               <th>凭据有效期</th>
               <th>限流</th>
+              <th className={styles.num}>Token (1/7/30天)</th>
               <th className={styles.num}>余额合计</th>
               <th>余额缓存</th>
             </tr>
@@ -197,6 +198,8 @@ export function AccountsSection({ data }: { data: any }) {
           <tbody>
             {accounts.map((a: any) => {
               const bal = byAcc[a.id]
+              const accTok = data.accountTokens?.[a.id] ?? { d1: 0, d7: 0, d30: 0 }
+              const accTokTitle = `近 1 天：${fmt(accTok.d1)} tokens\n近 7 天：${fmt(accTok.d7)} tokens\n近 30 天：${fmt(accTok.d30)} tokens`
               const staleError = typeof bal?.staleError === "string" && bal.staleError ? bal.staleError : ""
               const balError = bal?.error || providerErrors[a.provider]
               const total = bal && bal.balance ? bal.balance.total : undefined
@@ -247,6 +250,9 @@ export function AccountsSection({ data }: { data: any }) {
                   <td className={styles.nowrap}>{state}</td>
                   <td className={styles.nowrap}>{expCell}</td>
                   <td>{rl}</td>
+                  <td className={clsx(styles.num, styles.nowrap)} title={accTokTitle}>
+                    {fmtTokensM(accTok.d1)} / {fmtTokensM(accTok.d7)} / {fmtTokensM(accTok.d30)}
+                  </td>
                   <td className={styles.num} title={staleError ? `积分查询失败：${staleError}` : undefined}>
                     {total !== undefined ? (
                       <>

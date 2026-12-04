@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom"
 
 import { hostRpcCall } from "../../api/rpc"
 import { ensureUpstreamPage } from "../../api/upstream"
+import { AccountTokenUsage } from "./AccountTokenUsage"
 import { CreditsStaleBadge } from "./CreditsStaleBadge"
 import { DoubaoCookieGuide } from "./DoubaoCookieGuide"
 import { MobileProviderPicker } from "./MobileProviderPicker"
@@ -47,6 +48,7 @@ export default function ChannelsPage() {
       <DoubaoCookieGuide />
       <RaccoonProxyPool />
       <CreditsStaleBadge />
+      <AccountTokenUsage />
       <MobileProviderPicker />
       <ModelsPanelHost />
     </div>

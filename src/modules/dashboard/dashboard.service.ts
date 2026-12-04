@@ -16,6 +16,7 @@ import { join } from "node:path"
 import { utc8Day } from "../../core/day.ts"
 import { readJson, readJsonl } from "../../core/fs-store.ts"
 import { AGGREGATE_PROVIDERS } from "../../core/upstream.ts"
+import { aggregateAccountTokens, readAccountTokenUsage } from "./account-tokens.ts"
 
 /** 余额缓存时长：5 分钟，避免多个浏览器窗口同时打上游。 */
 const BALANCE_TTL_MS = 5 * 60 * 1000
@@ -248,11 +249,11 @@ export function createDashboard(deps: DashboardOptions) {
    * ⚠️ 因此这里的 `requests` 只覆盖「落在真实渠道桶」的请求；只在聚合层留痕的
    *    选号失败请求不在其中。总览的「今日请求」以 caller-usage 为准，不消费该字段。
    */
-  async function collectLedger() {
-    const doc = await readJson(join(jetHub, "token-ledger.json"))
-    if (!doc || !doc.days) return []
+  async function collectLedger(doc?: any) {
+    const ledgerDoc = doc ?? (await readJson(join(jetHub, "token-ledger.json")))
+    if (!ledgerDoc || !ledgerDoc.days) return []
     const out = []
-    for (const [date, entries] of Object.entries(doc.days)) {
+    for (const [date, entries] of Object.entries(ledgerDoc.days)) {
       if (!entries || typeof entries !== "object") continue
       let cacheRead = 0
       let ttftSum = 0
@@ -455,7 +456,9 @@ export function createDashboard(deps: DashboardOptions) {
     const catalogPromise = readJson(join(jetHub, "model-catalog.json"))
     const checkinPromise = checkinOf()
     const usagePromise = collectUsage(today)
-    const ledgerPromise = collectLedger()
+    const ledgerDocPromise = readJson(join(jetHub, "token-ledger.json"))
+    const ledgerPromise = ledgerDocPromise.then((doc) => collectLedger(doc))
+    const accountTokensPromise = ledgerDocPromise.then((doc) => aggregateAccountTokens(doc, today))
     const gatewayPromise = deps.gateway ? Promise.resolve().then(() => deps.gateway()) : Promise.resolve({})
     const modelsPromise = (async () => {
       const catalog = await catalogPromise
@@ -477,11 +480,12 @@ export function createDashboard(deps: DashboardOptions) {
     const providers = [...new Set(accounts.map((a) => a.provider).filter(Boolean))]
     const balancePromise = balances(providers, fresh)
 
-    const [callers, checkin, usage, ledger, gateway, models, balanceResult] = await Promise.all([
+    const [callers, checkin, usage, ledger, accountTokens, gateway, models, balanceResult] = await Promise.all([
       callersPromise,
       checkinPromise,
       usagePromise,
       ledgerPromise,
+      accountTokensPromise,
       gatewayPromise,
       modelsPromise,
       balancePromise,
@@ -492,6 +496,7 @@ export function createDashboard(deps: DashboardOptions) {
       generatedAt: new Date().toISOString(),
       gateway,
       accounts,
+      accountTokens: accountTokens.accounts,
       balances: balanceMap,
       balancesCachedAt: cachedAt,
       models,
@@ -506,5 +511,11 @@ export function createDashboard(deps: DashboardOptions) {
     }
   }
 
-  return { snapshot }
+  return {
+    snapshot,
+    accountTokens: (provider?: string) =>
+      readAccountTokenUsage(dataDir).then((summary) =>
+        provider ? { today: summary.today, accounts: summary.byProvider[provider] ?? {} } : summary,
+      ),
+  }
 }
