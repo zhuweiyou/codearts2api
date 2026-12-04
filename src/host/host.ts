@@ -66,6 +66,7 @@ import { createConnection } from "../core/connection.ts"
 import { pinHome } from "../core/home.ts"
 import { installLogger } from "../core/logger.ts"
 import { CARRIER_PATH, JET_HUB_PATH, rpcEnvelope } from "../core/upstream.ts"
+import { createRaccoonProxyPoolService } from "../modules/raccoon-proxy/raccoon-proxy.service.ts"
 
 /** 凭据文档名（与官方实现一致）。 */
 const CREDENTIALS_FILENAME = ".credentials.yaml"
@@ -217,9 +218,21 @@ export async function createHost() {
   // ④ llm：真实的 LLM 运行时。必须在 ctx.plugin 之前构造（它自己 provide）。
   new LlmRuntime(ctx)
 
+  // ④.5 Raccoon (商汤) 代理池：必须在 ctx.plugin(plugin) 之前安装 fetch 拦截，
+  //      否则 RaccoonAdapter 构造时缓存的默认 fetch 引用会绕过代理池。
+  const raccoonProxyPool = createRaccoonProxyPoolService({ home, logger: ctx.logger })
+  await raccoonProxyPool.load()
+  const restoreRaccoonFetch = raccoonProxyPool.installGlobalFetchHook()
+
   // ⑤ 装载插件。返回的是 thenable 的 Fiber，await 即「apply 已完成」。
   //    此处不 try/catch：插件装不上就是致命错误，不该带着残缺状态继续服务。
-  const fiber = await ctx.plugin(plugin)
+  let fiber
+  try {
+    fiber = await ctx.plugin(plugin)
+  } catch (error) {
+    restoreRaccoonFetch()
+    throw error
+  }
 
   // ⑥ 核对上游契约 —— **启动即失败，而不是等用户点到某个按钮才 404**。
   //
@@ -231,6 +244,7 @@ export async function createHost() {
   //    ⚠️ 只断言**必须**存在的那个端点。载体页是可选功能（zcode 专用），
   //    上游若去掉它，其余功能不该被拖死，故只在缺失时记一条告警。
   if (!connection.routes.has(JET_HUB_PATH)) {
+    restoreRaccoonFetch()
     const registered = [...connection.routes.keys()]
     throw new Error(
       `上游插件未注册预期的管理端点 ${JET_HUB_PATH}（实际注册：${registered.join(", ") || "无"}）。` +
@@ -246,6 +260,8 @@ export async function createHost() {
   return {
     ctx,
     home,
+    /** Raccoon (商汤) 代理池服务（供 HTTP 管理接口复用同一实例）。 */
+    raccoonProxyPool,
     /** 凭据文档路径（供 /healthz 自查）。 */
     credentialsFile: join(home, CREDENTIALS_FILENAME),
     /** 插件已注册的 HTTP 路由（`path → route`）。 */
@@ -277,9 +293,13 @@ export async function createHost() {
     close: async () => {
       const port = await currentGatewayPort(connection).catch(() => undefined)
       const root = ctx.fiber
-      if (root !== undefined && typeof root.dispose === "function") await root.dispose()
-      else if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose()
-      await waitForGatewayRelease(port)
+      try {
+        if (root !== undefined && typeof root.dispose === "function") await root.dispose()
+        else if (fiber !== undefined && typeof fiber.dispose === "function") await fiber.dispose()
+        await waitForGatewayRelease(port)
+      } finally {
+        restoreRaccoonFetch()
+      }
     },
   }
 }
