@@ -26,6 +26,7 @@ import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
 
 import { createAccountNotes } from "./modules/account-notes/account-notes.service.ts"
+import { readAccountUsageToday } from "./modules/dashboard/account-usage-today.ts"
 import {
   captureLoginScreenshot,
   runBrowserCookieLogin,
@@ -299,6 +300,10 @@ export async function createHttpServer(host, options: any = {}) {
     } catch (error) {
       sendAdminJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
     }
+  })
+  // 「今日已用」（本地 ledger，实时）：上游余额滞后时供展示侧并列显示。
+  adminApi.get("/account-usage-today", adminGuard, async (_request: any, response: any) => {
+    sendAdminJson(response, 200, { usage: await readAccountUsageToday(host.home) })
   })
   // 服务器端「浏览器一键登录」：今日（国内/国际）/ 豆包。
   // 起 chromium 打开登录页 → 后台内嵌画面里登录 → CDP 读回 cookie → 走上游入库 RPC。

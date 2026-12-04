@@ -13,6 +13,7 @@ import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
 import { BrowserLoginPanel } from "./components/BrowserLoginPanel"
 import { AccountNotesPanel } from "./components/AccountNotesPanel"
+import { AccountUsageToday } from "./components/AccountUsageToday"
 
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
@@ -297,6 +298,7 @@ export default function App() {
       </nav>
       <BrowserLoginPanel />
       <AccountNotesPanel />
+      <AccountUsageToday />
     </div>
   )
 }
