@@ -25,7 +25,11 @@ import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
 import { createUpdateController } from "./modules/update/update.controller.ts"
-import { runBrowserCookieLogin } from "./modules/browser-login/browser-login.service.ts"
+import {
+  captureLoginScreenshot,
+  runBrowserCookieLogin,
+  sendLoginInput,
+} from "./modules/browser-login/browser-login.service.ts"
 import { APP_VERSION } from "./generated/version.ts"
 import { CARRIER_PATH, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
@@ -220,34 +224,85 @@ export async function createHttpServer(host, options: any = {}) {
     response.sendStatus(200)
   })
   // 服务器端「浏览器一键登录」：今日（国内/国际）/ 豆包。
-  // 起 chromium 打开登录页 → 用户在 noVNC 窗口里登录 → CDP 读回 cookie → 走上游已有入库 RPC。
-  adminApi.post("/browser-login", adminGuard, async (request: any, response: any) => {
-    const realm = String(request.body?.realm ?? "")
-    if (realm !== "today" && realm !== "todayintl" && realm !== "doubao") {
+  // 起 chromium 打开登录页 → 后台内嵌画面里登录 → CDP 读回 cookie → 走上游入库 RPC。
+  // 立即返回，登录在后台跑；前端轮询 /screenshot 显示画面、/status 判断完成。
+  type Realm = "today" | "todayintl" | "doubao"
+  const loginTasks = new Map<Realm, { running: boolean; ok?: boolean; message?: string; accountId?: string }>()
+  const validRealm = (value: unknown): value is Realm =>
+    value === "today" || value === "todayintl" || value === "doubao"
+
+  const finishBrowserLogin = async (realm: Realm) => {
+    const task = loginTasks.get(realm)
+    try {
+      const result = await runBrowserCookieLogin(realm, { display: process.env.DISPLAY, timeoutMs: 240_000 })
+      if (!result) {
+        if (task) Object.assign(task, { ok: false, message: "登录未完成（超时或窗口已关闭）" })
+        return
+      }
+      const value =
+        realm === "doubao"
+          ? await adminRpc("account.create", { provider: "doubao", mode: "cookie", cookie: result.cookie }, "browser-login")
+          : await adminRpc(`${realm}.addAccount`, { cookie: result.cookie }, "browser-login")
+      const accountId =
+        (value && (value.accountId ?? value.value?.accountId ?? value.saved?.accountId)) || undefined
+      if (task) Object.assign(task, { ok: true, message: "已建号", accountId: String(accountId ?? "") })
+    } catch (error) {
+      if (task) Object.assign(task, { ok: false, message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      if (task) task.running = false
+    }
+  }
+
+  adminApi.post("/browser-login", adminGuard, (request: any, response: any) => {
+    const realm = request.body?.realm
+    if (!validRealm(realm)) {
       sendAdminJson(response, 400, { error: "realm 必须是 today / todayintl / doubao" })
       return
     }
-    try {
-      const result = await runBrowserCookieLogin(realm, {
-        display: process.env.DISPLAY,
-        timeoutMs: 240_000,
-      })
-      if (!result) {
-        sendAdminJson(response, 200, { ok: false, message: "登录未完成（超时或窗口已关闭）" })
-        return
-      }
-      // 复用上游现有「粘贴 Cookie 建号」入库，语义校验与判重都在上游。
-      if (realm === "doubao") {
-        const value = await adminRpc("account.create", { provider: "doubao", mode: "cookie", cookie: result.cookie }, "browser-login")
-        sendAdminJson(response, 200, { ok: true, provider: "doubao", value })
-      } else {
-        const product = realm === "todayintl" ? "todayintl" : "today"
-        const value = await adminRpc(`${product}.addAccount`, { cookie: result.cookie }, "browser-login")
-        sendAdminJson(response, 200, { ok: true, provider: product, value })
-      }
-    } catch (error) {
-      sendAdminJson(response, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
+    const existing = loginTasks.get(realm)
+    if (existing?.running) {
+      sendAdminJson(response, 200, { started: true, alreadyRunning: true })
+      return
     }
+    loginTasks.set(realm, { running: true })
+    void finishBrowserLogin(realm)
+    sendAdminJson(response, 200, { started: true })
+  })
+
+  adminApi.get("/browser-login/status", adminGuard, (request: any, response: any) => {
+    const realm = request.query?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    sendAdminJson(response, 200, loginTasks.get(realm) ?? { running: false })
+  })
+
+  // 内嵌登录画面：截取服务器登录页当前帧（PNG base64）
+  adminApi.get("/login-view/screenshot", adminGuard, async (request: any, response: any) => {
+    const realm = request.query?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    const data = await captureLoginScreenshot(realm)
+    sendAdminJson(response, 200, { ok: data !== undefined, image: data ?? null })
+  })
+
+  // 内嵌登录画面：转发点击/按键（扫码一般不需要；用于「同意并继续」等按钮）
+  adminApi.post("/login-view/input", adminGuard, async (request: any, response: any) => {
+    const realm = request.body?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    const input = request.body?.input
+    if (!input || (input.type !== "click" && input.type !== "key")) {
+      sendAdminJson(response, 400, { error: "input 不合法" })
+      return
+    }
+    const ok = await sendLoginInput(realm, input)
+    sendAdminJson(response, 200, { ok })
   })
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)

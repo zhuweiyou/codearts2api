@@ -11,6 +11,7 @@ import { routes } from "./routes"
 import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
 import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
+import { BrowserLoginPanel } from "./components/BrowserLoginPanel"
 import { VersionBadge } from "./components/VersionBadge"
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
@@ -62,19 +63,6 @@ export default function App() {
     ]
     const openLoginView = () =>
       window.open("/admin/login-view/vnc.html?autoconnect=true&path=admin/login-view/", "_blank", "noopener")
-    const startBrowserLogin = async (realm: "today" | "todayintl" | "doubao") => {
-      try {
-        await fetch("/admin/browser-login", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ realm }),
-        })
-      } finally {
-        // 入库完成后刷新账号列表（上游面板读取 account.list）。
-        window.dispatchEvent(new Event("codearts2api:refresh-accounts"))
-      }
-    }
     const onClick = (event: MouseEvent) => {
       // 所有指向 /admin/login-view/（noVNC）的链接一律新标签打开，绝不在当前后台标签跳转；
       // OAuth 回调类渠道不经过这里（它们的登录页在用户自己浏览器打开，需同页回调）。
@@ -103,8 +91,8 @@ export default function App() {
         if (matched) {
           event.preventDefault()
           event.stopImmediatePropagation()
-          openLoginView()
-          void startBrowserLogin(matched[1])
+          // 内嵌画面扫码，无需 VNC；面板内部自行启动后端登录并轮询截图。
+          window.dispatchEvent(new CustomEvent("c2a-browser-login", { detail: { realm: matched[1] } }))
         }
       }
     }
@@ -251,6 +239,7 @@ export default function App() {
           </NavLink>
         ))}
       </nav>
+      <BrowserLoginPanel />
     </div>
   )
 }

@@ -9,6 +9,7 @@
  *    真正的语义校验与入库仍在上游（today.addAccount / account.create mode=cookie）。
  */
 import { spawn, type ChildProcess } from "node:child_process"
+import { readFileSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -213,6 +214,8 @@ export async function runBrowserCookieLogin(
   let cdp: CdpLike | undefined
   try {
     const realPort = await waitForDevtoolsPort(proc, 20_000)
+    // 登记活动会话，供「后台内嵌登录画面」截图/输入复用同一个浏览器。
+    liveSessions.set(realm, { realm, port: realPort, proc })
     // 拉取页面目标，连到页面级 websocket（Storage.getCookies 走浏览器级更稳，二选一都试）
     const version = (await fetch(`http://127.0.0.1:${realPort}/json/version`).then((r) => r.json())) as {
       webSocketDebuggerUrl?: string
@@ -229,6 +232,8 @@ export async function runBrowserCookieLogin(
     }
     return undefined
   } finally {
+    const current = liveSessions.get(realm)
+    if (current?.proc === proc) liveSessions.delete(realm)
     cdp?.close()
     try {
       proc.kill("SIGTERM")
@@ -250,4 +255,71 @@ export const BROWSER_LOGIN_REALMS = Object.keys(REALMS) as BrowserLoginRealm[]
 
 export function randomLoginTicket(): string {
   return randomUUID()
+}
+
+// ── 活动登录会话注册表（供「后台内嵌登录画面」截图/输入）──
+interface LiveSession {
+  realm: BrowserLoginRealm
+  port: number
+  proc: ChildProcess
+}
+
+const liveSessions = new Map<BrowserLoginRealm, LiveSession>()
+
+/** 当前某渠道是否有正在进行的服务器登录浏览器。 */
+export function activeBrowserLogin(realm: BrowserLoginRealm): boolean {
+  const live = liveSessions.get(realm)
+  return live !== undefined && live.proc.exitCode === null
+}
+
+/** 连到某渠道正在运行的登录浏览器（页面级 CDP）。 */
+async function connectLivePage(realm: BrowserLoginRealm): Promise<CdpLike | undefined> {
+  const live = liveSessions.get(realm)
+  if (!live || live.proc.exitCode !== null) return undefined
+  const targets = (await fetch(`http://127.0.0.1:${live.port}/json`).then((r) => r.json())) as Array<{
+    type?: string
+    webSocketDebuggerUrl?: string
+  }>
+  const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl)
+  if (!page?.webSocketDebuggerUrl) return undefined
+  return await connectCdp(page.webSocketDebuggerUrl)
+}
+
+/** 截取当前登录页面的一帧 PNG（base64）。无活动会话返回 undefined。 */
+export async function captureLoginScreenshot(realm: BrowserLoginRealm): Promise<string | undefined> {
+  const cdp = await connectLivePage(realm)
+  if (!cdp) return undefined
+  try {
+    await cdp.send("Page.enable", {}).catch(() => undefined)
+    const shot = (await cdp.send("Page.captureScreenshot", { format: "png" })) as { data?: string }
+    return typeof shot?.data === "string" ? shot.data : undefined
+  } catch {
+    return undefined
+  } finally {
+    cdp.close()
+  }
+}
+
+/** 把用户在内嵌画面上的点击/按键转发给登录页面（扫码一般不需要，仅「同意」等按钮）。 */
+export async function sendLoginInput(
+  realm: BrowserLoginRealm,
+  input: { type: "click"; x: number; y: number } | { type: "key"; key: string },
+): Promise<boolean> {
+  const cdp = await connectLivePage(realm)
+  if (!cdp) return false
+  try {
+    if (input.type === "click") {
+      const base = { x: Math.round(input.x), y: Math.round(input.y), button: "left", clickCount: 1 }
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...base })
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...base })
+    } else {
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: input.key })
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: input.key })
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    cdp.close()
+  }
 }
