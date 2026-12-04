@@ -82,7 +82,7 @@ export default function App() {
         openLoginView()
         return
       }
-      if (label === "新建账号" && heading) {
+      if (label.includes("新建账号") && heading) {
         if (BROWSER_PROVIDERS.test(heading)) {
           openLoginView()
           return
@@ -97,7 +97,51 @@ export default function App() {
       }
     }
     document.addEventListener("click", onClick, true)
-    return () => document.removeEventListener("click", onClick, true)
+
+    // 豆包/今日：上游点「新建账号」后弹出「粘贴 Cookie 登录」对话框。此处监测到该对话框
+    // 出现即自动接管：关闭它并转成内嵌登录画面，用户无需 F12/粘贴。
+    const seenDialogs = new WeakSet<Element>()
+    const observer = new MutationObserver(() => {
+      for (const node of Array.from(document.querySelectorAll("h1,h2,h3,strong"))) {
+        const text = (node.textContent || "").trim()
+        if (text.length > 40) continue
+        const isPasteDialog = /粘贴\s*Cookie\s*登录/.test(text) || /登录\s*Today/.test(text)
+        if (!isPasteDialog) continue
+        // 找到该标题所在的弹窗容器
+        let dialog: HTMLElement | null = node as HTMLElement
+        for (let i = 0; i < 6 && dialog?.parentElement; i += 1) {
+          dialog = dialog.parentElement
+          if (dialog.getAttribute("role") === "dialog" || dialog.className?.toString().includes("modal")) break
+        }
+        const container = (dialog ?? (node as HTMLElement)) as HTMLElement
+        if (seenDialogs.has(container)) continue
+        const heading =
+          Array.from(document.querySelectorAll("h1,h2,h3"))
+            .map((n) => n.textContent || "")
+            .find((t) => t.includes("账号管理")) ?? text
+        const realm: "today" | "todayintl" | "doubao" | undefined = /豆包/.test(text)
+          ? "doubao"
+          : /Today\s*\(国际版\)/.test(heading)
+            ? "todayintl"
+            : /Today/.test(heading)
+              ? "today"
+              : undefined
+        seenDialogs.add(container)
+        // 关闭上游粘贴弹窗（点其「取消」）
+        const cancel = Array.from(container.querySelectorAll("button")).find((b) =>
+          /取消/.test(b.textContent || ""),
+        )
+        cancel?.click()
+        if (realm) window.dispatchEvent(new CustomEvent("c2a-browser-login", { detail: { realm } }))
+        break
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+
+    return () => {
+      document.removeEventListener("click", onClick, true)
+      observer.disconnect()
+    }
   }, [])
 
   useEffect(() => {
