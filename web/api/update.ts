@@ -12,6 +12,13 @@ export interface UpdateRelease {
   publishedAt?: string
 }
 
+export interface AppCommit {
+  sha: string
+  shortSha: string
+  message: string
+  date?: string
+}
+
 export interface UpdateState {
   currentVersion: string
   proxy: string
@@ -19,6 +26,32 @@ export interface UpdateState {
   updateAvailable: boolean
   sourceUpdateSupported: boolean
   latest?: UpdateRelease
+  appBranch?: string
+  currentAppCommit?: string
+  latestApp?: AppCommit
+  installedTag?: string
+  message?: string
+  error?: string
+  checkedAt?: string
+  updatedAt?: string
+}
+
+export interface UpstreamCommit {
+  sha: string
+  shortSha: string
+  message: string
+  date?: string
+}
+
+export interface UpstreamState {
+  currentVersion: string
+  proxy: string
+  phase: UpdatePhase
+  updateAvailable: boolean
+  sourceUpdateSupported: boolean
+  currentUpstream?: string
+  latestUpstream?: UpstreamCommit
+  upstreamUpdateAvailable?: boolean
   message?: string
   error?: string
   checkedAt?: string
@@ -43,3 +76,9 @@ export const getUpdateStatus = () => request("/")
 export const checkForUpdates = () => request("/check", { method: "POST" })
 export const applyUpdate = () => request("/apply", { method: "POST" })
 export const saveUpdateProxy = (proxy: string) => request("/proxy", { method: "PUT", body: JSON.stringify({ proxy }) })
+export const saveUpdateBranch = (branch: string) =>
+  request("/branch", { method: "PUT", body: JSON.stringify({ branch }) })
+
+export const getUpstreamStatus = () => request<UpstreamState>("/upstream")
+export const checkUpstream = () => request<UpstreamState>("/upstream/check", { method: "POST" })
+export const applyUpstream = () => request<UpstreamState>("/upstream/apply", { method: "POST" })

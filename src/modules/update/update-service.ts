@@ -1,22 +1,26 @@
 import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { basename, join, resolve } from "node:path"
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { basename, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { DatabaseSync } from "node:sqlite"
 
 import { readJson, writeJsonAtomic } from "../../core/fs-store.ts"
 import {
-  compareVersions,
+  APP_BRANCH_DEFAULT,
+  appCommitApi,
   DEFAULT_UPDATE_PROXY,
-  GITHUB_RELEASE_API,
   GITHUB_REPO_URL,
   gitProxyEnv,
   normalizeProxyUrl,
+  parsePinnedUpstreamHash,
   parseRelease,
+  parseUpstreamCommit,
   proxiedUrl,
   proxyGithubTarballs,
+  UPSTREAM_COMMIT_API,
+  UPSTREAM_REPO_URL,
 } from "./update-source.ts"
 
 const execFileAsync = promisify(execFile)
@@ -30,11 +34,39 @@ export interface UpdateState {
   updateAvailable: boolean
   sourceUpdateSupported: boolean
   latest?: ReturnType<typeof parseRelease>
+  /** 应用轨：跟随的 fork 分支名。 */
+  appBranch?: string
+  /** 应用轨：当前已部署的 commit。 */
+  currentAppCommit?: string
+  /** 应用轨：fork 分支 HEAD commit。 */
+  latestApp?: ReturnType<typeof parseUpstreamCommit>
+  /** 应用轨：本机已成功应用过的 Release tag（用于抑制重复提示）。 */
+  installedTag?: string
+  /** 上游轨：当前锁定的 dsh-providers-hub commit。 */
+  currentUpstream?: string
+  /** 上游轨：上游 master 最新 commit。 */
+  latestUpstream?: ReturnType<typeof parseUpstreamCommit>
+  /** 上游轨：是否有可更新的上游提交。 */
+  upstreamUpdateAvailable?: boolean
   message?: string
   error?: string
   checkedAt?: string
   updatedAt?: string
 }
+
+type UpstreamState = Pick<
+  UpdateState,
+  | "proxy"
+  | "phase"
+  | "currentUpstream"
+  | "latestUpstream"
+  | "upstreamUpdateAvailable"
+  | "message"
+  | "error"
+  | "checkedAt"
+  | "updatedAt"
+  | "sourceUpdateSupported"
+>
 
 type Run = (
   command: string,
@@ -52,6 +84,11 @@ interface UpdateOptions {
   now?: () => string
   fetchImpl?: typeof fetch
   run?: Run
+  /** 上游轨来源（默认 iJetLi/dsh-providers-hub）。 */
+  upstreamRepoUrl?: string
+  upstreamCommitApi?: string
+  /** 应用轨跟随的 fork 分支（默认 deploy/trae-member-production）。 */
+  appBranch?: string
 }
 
 const defaultRun: Run = async (command, args, options) => {
@@ -147,6 +184,29 @@ export function createUpdateService(options: UpdateOptions) {
     phase: "idle",
     updateAvailable: false,
     sourceUpdateSupported,
+  }
+
+  // ── 上游轨（只更新 dsh-providers-hub 依赖，独立状态文件/入口）──
+  const upstreamStateFile = join(home, "update-state-upstream.json")
+  const upstreamRepoUrl = options.upstreamRepoUrl || UPSTREAM_REPO_URL
+  const upstreamCommitApi = options.upstreamCommitApi || UPSTREAM_COMMIT_API
+  let currentUpstream: UpstreamState = {
+    proxy: DEFAULT_UPDATE_PROXY,
+    phase: "idle",
+    upstreamUpdateAvailable: false,
+    sourceUpdateSupported,
+  }
+
+  // ── 应用轨：跟随 fork 分支 HEAD commit（记录已部署 commit 用于比较）──
+  const appBranchDefault = options.appBranch || APP_BRANCH_DEFAULT
+  const appInstalledFile = join(home, "update-app-installed.json")
+  async function readInstalledAppCommit(): Promise<string | undefined> {
+    const saved = await readJson(appInstalledFile)
+    return typeof saved?.commit === "string" ? saved.commit : undefined
+  }
+  async function writeInstalledAppCommit(commit: string) {
+    await mkdir(home, { recursive: true })
+    await writeJsonAtomic(appInstalledFile, { commit, at: now() })
   }
 
   const taskLockFile = join(home, "update-task-lock.sqlite")
@@ -256,13 +316,16 @@ export function createUpdateService(options: UpdateOptions) {
     await writeJsonAtomic(stateFile, current)
   }
 
-  async function loadConfig(): Promise<{ proxy: string }> {
+  async function loadConfig(): Promise<{ proxy: string; branch: string }> {
     const saved = await readJson(configFile)
+    let proxy = DEFAULT_UPDATE_PROXY
     try {
-      return { proxy: normalizeProxyUrl(saved?.proxy) }
+      proxy = normalizeProxyUrl(saved?.proxy)
     } catch {
-      return { proxy: DEFAULT_UPDATE_PROXY }
+      proxy = DEFAULT_UPDATE_PROXY
     }
+    const branch = typeof saved?.branch === "string" && saved.branch.trim() ? saved.branch.trim() : appBranchDefault
+    return { proxy, branch }
   }
 
   async function persist() {
@@ -276,7 +339,10 @@ export function createUpdateService(options: UpdateOptions) {
     await recoverInterrupted()
     const persisted = await readJson(stateFile)
     if (persisted && !running) current = { ...current, ...persisted, currentVersion: options.currentVersion }
-    current.proxy = (await loadConfig()).proxy
+    const config = await loadConfig()
+    current.proxy = config.proxy
+    current.appBranch = config.branch
+    current.currentAppCommit = await readInstalledAppCommit()
     current.sourceUpdateSupported = sourceUpdateSupported
     return { ...current }
   }
@@ -287,26 +353,33 @@ export function createUpdateService(options: UpdateOptions) {
       ...(await status()),
       currentVersion: options.currentVersion,
       proxy: config.proxy,
+      appBranch: config.branch,
       phase: "checking",
       error: undefined,
       message: undefined,
     }
     await persist()
     try {
-      const response = await fetchImpl(proxiedUrl(config.proxy, GITHUB_RELEASE_API), {
-        headers: { accept: "application/vnd.github+json", "user-agent": "codearts2api-update-check" },
+      const installed = await readInstalledAppCommit()
+      // 应用轨：跟随 fork 分支 HEAD commit（不再依赖 GitHub Release）。
+      const response = await fetchImpl(proxiedUrl(config.proxy, appCommitApi(config.branch)), {
+        headers: { accept: "application/vnd.github+json", "user-agent": "codearts2api-app-check" },
         signal: AbortSignal.timeout(30_000),
       })
-      if (!response.ok) throw new Error(`GitHub Release 请求失败（HTTP ${response.status}）`)
-      const latest = parseRelease(await response.json())
-      const updateAvailable = compareVersions(options.currentVersion, latest.version) < 0
+      if (!response.ok) throw new Error(`fork 分支「${config.branch}」提交请求失败（HTTP ${response.status}）`)
+      const latestApp = parseUpstreamCommit(await response.json())
+      const updateAvailable = !installed || installed !== latestApp.sha
       current = {
         ...current,
         phase: "idle",
-        latest,
+        latestApp,
+        appBranch: config.branch,
+        currentAppCommit: installed,
         updateAvailable,
         checkedAt: now(),
-        message: updateAvailable ? `发现新版本 ${latest.version}` : `当前已是最新版本 ${options.currentVersion}`,
+        message: updateAvailable
+          ? `fork 分支有新提交 ${latestApp.shortSha}`
+          : `已是最新（${latestApp.shortSha}）`,
       }
     } catch (error) {
       current = {
@@ -343,27 +416,28 @@ export function createUpdateService(options: UpdateOptions) {
       await recoverInterrupted(true)
       await status()
       if (current.phase === "applying") throw new Error("已有更新任务正在进行")
-      if (!current.latest) await checkRelease()
-      if (!current.latest || !current.updateAvailable) throw new Error("当前没有可用的新版本")
+      if (!current.latestApp) await checkRelease()
+      const latestApp = current.latestApp
+      if (!latestApp || !current.updateAvailable) throw new Error("fork 分支没有可用的新提交")
       if (!sourceUpdateSupported)
         throw new Error("当前是容器镜像或缺少源码构建文件，不支持在线更新；请拉取新镜像后手动升级")
 
-      const latest = current.latest
       const config = await loadConfig()
       const stamp = now().replace(/[:.]/g, "-")
-      stagingPath = join(home, "updates", `${latest.tag}-${stamp}`)
-      const env = {
+      stagingPath = join(home, "updates", `app-${latestApp.shortSha}-${stamp}`)
+      const env: NodeJS.ProcessEnv = {
         ...process.env,
         ...gitProxyEnv(config.proxy),
-        CODEARTS2API_VERSION: latest.version,
+        CODEARTS2API_VERSION: options.currentVersion,
         PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0",
       }
       current = {
         ...current,
         proxy: config.proxy,
+        appBranch: config.branch,
         phase: "downloading",
         error: undefined,
-        message: `正在下载 ${latest.tag}`,
+        message: `正在下载 fork 分支 ${config.branch}@${latestApp.shortSha}`,
         updatedAt: now(),
       }
       await persist()
@@ -371,11 +445,11 @@ export function createUpdateService(options: UpdateOptions) {
       await mkdir(join(home, "updates"), { recursive: true })
       await run(
         "git",
-        ["clone", "--depth", "1", "--branch", latest.tag, proxiedUrl(config.proxy, GITHUB_REPO_URL), stagingPath],
-        {
-          env,
-        },
+        ["clone", "--depth", "1", "--branch", config.branch, proxiedUrl(config.proxy, GITHUB_REPO_URL), stagingPath],
+        { env },
       )
+      const headRes = await run("git", ["-C", stagingPath, "rev-parse", "HEAD"], { env })
+      const headSha = headRes.stdout.trim()
 
       current.phase = "building"
       current.message = "正在安装依赖并构建新版本"
@@ -387,8 +461,8 @@ export function createUpdateService(options: UpdateOptions) {
       await run("pnpm", ["run", "build"], { cwd: stagingPath, env })
 
       const job = {
-        tag: latest.tag,
-        version: latest.version,
+        tag: options.currentVersion,
+        version: options.currentVersion,
         previousVersion: options.currentVersion,
         appRoot,
         home,
@@ -414,13 +488,16 @@ export function createUpdateService(options: UpdateOptions) {
         env: { ...env, CODEARTS2API_UPDATE_JOB: jobFile },
         stdio: "ignore",
       })
+      const appliedSha = headSha || latestApp.sha
+      await writeInstalledAppCommit(appliedSha)
       current = {
         ...current,
         phase: "success",
-        currentVersion: latest.version,
+        currentVersion: options.currentVersion,
         updateAvailable: false,
+        currentAppCommit: appliedSha,
         error: undefined,
-        message: `已更新到 v${latest.version}`,
+        message: `已更新到分支 ${config.branch}@${appliedSha.slice(0, 12)}`,
         updatedAt: now(),
       }
       return await persist()
@@ -441,10 +518,256 @@ export function createUpdateService(options: UpdateOptions) {
     }
   }
 
+  // ── 上游轨实现（只更新 dsh-providers-hub，独立状态与入口）──
+  async function readPinnedUpstreamHash(): Promise<string | undefined> {
+    try {
+      return parsePinnedUpstreamHash(await readFile(join(appRoot, "package.json"), "utf8"))
+    } catch {
+      return undefined
+    }
+  }
+
+  async function persistUpstream() {
+    currentUpstream.proxy = (await loadConfig()).proxy
+    await mkdir(home, { recursive: true })
+    await writeJsonAtomic(upstreamStateFile, currentUpstream)
+    return { ...currentUpstream, currentVersion: options.currentVersion, updateAvailable: false } as UpdateState
+  }
+
+  async function recoverUpstreamInterrupted(ignoreOwnLock = false) {
+    if (running && !ignoreOwnLock) return
+    if (!ignoreOwnLock && (await taskLockActive())) return
+    const persisted = await readJson(upstreamStateFile)
+    if (!persisted || !busyPhases.includes(persisted.phase)) return
+    currentUpstream = {
+      ...currentUpstream,
+      ...persisted,
+      phase: "failed",
+      error: "上次上游更新中断，请重新检查",
+      message: "上次上游更新中断",
+      updatedAt: now(),
+    }
+    await writeJsonAtomic(upstreamStateFile, currentUpstream)
+  }
+
+  async function statusUpstream(): Promise<UpdateState> {
+    await recoverUpstreamInterrupted()
+    const persisted = await readJson(upstreamStateFile)
+    if (persisted && !running) currentUpstream = { ...currentUpstream, ...persisted }
+    currentUpstream.proxy = (await loadConfig()).proxy
+    currentUpstream.sourceUpdateSupported = sourceUpdateSupported
+    const pinned = await readPinnedUpstreamHash()
+    if (pinned) currentUpstream.currentUpstream = pinned
+    return { ...currentUpstream, currentVersion: options.currentVersion, updateAvailable: false } as UpdateState
+  }
+
+  async function checkUpstream(): Promise<UpdateState> {
+    if (running || checking || savingProxy) throw new Error("已有更新任务正在进行")
+    if (await taskLockActive()) throw new Error("已有更新任务正在进行")
+    checking = true
+    try {
+      await statusUpstream()
+      const config = await loadConfig()
+      currentUpstream = { ...currentUpstream, phase: "checking", proxy: config.proxy, error: undefined, message: undefined }
+      await persistUpstream()
+      try {
+        const pinned = await readPinnedUpstreamHash()
+        const response = await fetchImpl(proxiedUrl(config.proxy, upstreamCommitApi), {
+          headers: { accept: "application/vnd.github+json", "user-agent": "codearts2api-upstream-check" },
+          signal: AbortSignal.timeout(30_000),
+        })
+        if (!response.ok) throw new Error(`上游提交请求失败（HTTP ${response.status}）`)
+        const latestUpstream = parseUpstreamCommit(await response.json())
+        const available = Boolean(pinned) && pinned !== latestUpstream.sha
+        currentUpstream = {
+          ...currentUpstream,
+          phase: "idle",
+          currentUpstream: pinned,
+          latestUpstream,
+          upstreamUpdateAvailable: available,
+          checkedAt: now(),
+          message: available ? `上游有新提交 ${latestUpstream.shortSha}` : `上游已是最新 ${latestUpstream.shortSha}`,
+        }
+      } catch (error) {
+        currentUpstream = {
+          ...currentUpstream,
+          phase: "failed",
+          upstreamUpdateAvailable: false,
+          error: errorText(error),
+          message: "检查上游更新失败",
+          checkedAt: now(),
+        }
+      }
+      return await persistUpstream()
+    } finally {
+      checking = false
+    }
+  }
+
+  async function applyUpstream(): Promise<UpdateState> {
+    if (running || checking || savingProxy) throw new Error("已有更新任务正在进行")
+    running = true
+    let taskToken = ""
+    let stagingPath = ""
+    let buildDir = ""
+    try {
+      taskToken = await acquireTaskLock()
+      await recoverUpstreamInterrupted(true)
+      await statusUpstream()
+      if (currentUpstream.phase === "applying") throw new Error("已有更新任务正在进行")
+      if (!currentUpstream.latestUpstream) await checkUpstream()
+      const latestUpstream = currentUpstream.latestUpstream
+      if (!latestUpstream) throw new Error("请先检查上游更新")
+      if (!currentUpstream.upstreamUpdateAvailable) throw new Error("上游已是最新，无需更新")
+      if (!sourceUpdateSupported) throw new Error("当前是容器镜像或缺少源码构建文件，不支持在线更新")
+
+      const config = await loadConfig()
+      const stamp = now().replace(/[:.]/g, "-")
+      const appParent = dirname(appRoot)
+      const appBase = basename(appRoot)
+      // ⚠️ 必须在 appRoot **之外**构建：home/updates 位于 appRoot/data 之内，
+      // 直接 cp(appRoot, home/updates/...) 会触发 "cannot copy to a subdirectory of self" EINVAL。
+      // 先在 appRoot 同级临时目录构建，成功后 rename 进 home/updates 交给 Hook（同分区，原子）。
+      buildDir = join(appParent, `.${appBase}.upstream-build-${stamp}`)
+      stagingPath = join(home, "updates", `upstream-${latestUpstream.shortSha}-${stamp}`)
+      const env = {
+        ...process.env,
+        ...gitProxyEnv(config.proxy),
+        CODEARTS2API_VERSION: options.currentVersion,
+        PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0",
+      }
+      currentUpstream = {
+        ...currentUpstream,
+        proxy: config.proxy,
+        phase: "downloading",
+        error: undefined,
+        message: `正在准备上游提交 ${latestUpstream.shortSha}`,
+        updatedAt: now(),
+      }
+      await persistUpstream()
+
+      await rm(buildDir, { recursive: true, force: true })
+      await mkdir(buildDir, { recursive: true })
+      // 复制当前应用源码（排除可重建与数据目录），在副本里只升级上游依赖后整体重建。
+      const exclude = new Set(["node_modules", "dist", "dist-server", ".git", "data", "updates"])
+      await cp(appRoot, buildDir, {
+        recursive: true,
+        force: true,
+        filter: (source) => {
+          const rel = source.slice(appRoot.length).replace(/^[\\/]+/, "")
+          const top = rel === "" ? "" : rel.split(/[\\/]/)[0]
+          if (top && exclude.has(top)) return false
+          if (/\.update-(backup|next|failed|sealed)/.test(basename(source))) return false
+          return true
+        },
+      })
+
+      currentUpstream.phase = "building"
+      currentUpstream.message = "正在安装依赖并重建上游产物"
+      await persistUpstream()
+      const repoSlug = upstreamRepoUrl.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
+      // pnpm 只放行 allowBuilds 里精确到 commit 的 codeload URL；换新上游前必须同步改写，
+      // 否则 pnpm add 会以 ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED 拒绝执行上游的 prepare。
+      const workspaceYaml = join(buildDir, "pnpm-workspace.yaml")
+      if (existsSync(workspaceYaml)) {
+        const text = await readFile(workspaceYaml, "utf8")
+        const updated = text.replace(/(iJetLi\/dsh-providers-hub\/tar\.gz\/)[0-9a-f]{7,40}/g, `$1${latestUpstream.sha}`)
+        if (updated !== text) await writeFile(workspaceYaml, updated)
+      }
+      const dep = `dsh-providers-hub@github:${repoSlug}#${latestUpstream.sha}`
+      await run("pnpm", ["add", dep], { cwd: buildDir, env })
+      const lockfilePath = join(buildDir, "pnpm-lock.yaml")
+      if (existsSync(lockfilePath)) {
+        await writeFile(lockfilePath, proxyGithubTarballs(config.proxy, await readFile(lockfilePath, "utf8")))
+      }
+      // 与整包应用轨一致：frozen/add 安装可能跳过上游 git 依赖的 prepare，导致 lib/ 为空而补丁失败。
+      await ensureUpstreamBuilt(buildDir, home, env, run)
+      await run("pnpm", ["run", "build"], { cwd: buildDir, env })
+
+      // 构建成功后再搬进 home/updates（Hook 要求 staging 是 updates 的直接子目录且同分区）。
+      await mkdir(join(home, "updates"), { recursive: true })
+      await rm(stagingPath, { recursive: true, force: true })
+      await rename(buildDir, stagingPath)
+      buildDir = ""
+
+      const job = {
+        tag: options.currentVersion,
+        version: options.currentVersion,
+        previousVersion: options.currentVersion,
+        appRoot,
+        home,
+        stagingPath,
+        healthUrl,
+        taskToken,
+        createdAt: now(),
+      }
+      await writeJsonAtomic(jobFile, job)
+
+      if (!hookPath) {
+        currentUpstream.phase = "ready"
+        currentUpstream.message = `上游 ${latestUpstream.shortSha} 已在 ${stagingPath} 构建完成，请手动切换`
+        return await persistUpstream()
+      }
+
+      currentUpstream.phase = "applying"
+      currentUpstream.message = "构建完成，正在切换版本并重启服务"
+      await persistUpstream()
+      const hookArgs = sudo ? ["-n", hookPath] : [hookPath]
+      await run(sudo ? "sudo" : hookPath, hookArgs, {
+        cwd: appRoot,
+        env: { ...env, CODEARTS2API_UPDATE_JOB: jobFile },
+        stdio: "ignore",
+      })
+      currentUpstream = {
+        ...currentUpstream,
+        phase: "success",
+        currentUpstream: latestUpstream.sha,
+        upstreamUpdateAvailable: false,
+        error: undefined,
+        message: `已更新上游到 ${latestUpstream.shortSha}`,
+        updatedAt: now(),
+      }
+      return await persistUpstream()
+    } catch (error) {
+      if (stagingPath) await rm(stagingPath, { recursive: true, force: true }).catch(() => {})
+      if (buildDir) await rm(buildDir, { recursive: true, force: true }).catch(() => {})
+      if (error instanceof Error && error.message.includes("正在进行")) throw error
+      currentUpstream = {
+        ...currentUpstream,
+        phase: "failed",
+        error: errorText(error),
+        message: "上游更新失败，可修复后重试",
+        updatedAt: now(),
+      }
+      return await persistUpstream()
+    } finally {
+      running = false
+      await releaseTaskLock(taskToken)
+    }
+  }
+
   return {
     check,
     status,
     apply,
+    statusUpstream,
+    checkUpstream,
+    applyUpstream,
+    async saveBranch(value: string) {
+      if (running || checking || savingProxy) throw new Error("已有更新任务正在进行")
+      savingProxy = true
+      try {
+        if (await taskLockActive()) throw new Error("已有更新任务正在进行")
+        const branch = String(value ?? "").trim()
+        if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error("分支名不合法")
+        const saved = (await readJson(configFile)) || {}
+        await mkdir(home, { recursive: true })
+        await writeJsonAtomic(configFile, { ...saved, branch })
+        return await status()
+      } finally {
+        savingProxy = false
+      }
+    },
     async saveProxy(value: string) {
       if (running || checking || savingProxy) throw new Error("已有更新任务正在进行")
       savingProxy = true

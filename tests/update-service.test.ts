@@ -42,7 +42,7 @@ function release(tag = "v0.1.17") {
     tag_name: tag,
     name: tag,
     body: "- feat: online update",
-    html_url: `https://github.com/zhuweiyou/codearts2api/releases/tag/${tag}`,
+    html_url: `https://github.com/2384418321/codearts2api/releases/tag/${tag}`,
     published_at: "2026-11-28T00:00:00Z",
     draft: false,
     prerelease: false,
@@ -71,7 +71,7 @@ describe("update service", () => {
 
     const state = await service.check()
     expect(requested).toEqual([
-      "https://gh-proxy.com/https://api.github.com/repos/zhuweiyou/codearts2api/releases/latest",
+      "https://gh-proxy.com/https://api.github.com/repos/2384418321/codearts2api/releases/latest",
     ])
     expect(state.latest?.version).toBe("0.1.17")
     expect(state.updateAvailable).toBe(true)
@@ -129,7 +129,7 @@ describe("update service", () => {
     const state = await service.apply()
     expect(state.phase).toBe("success")
     expect(calls.slice(0, 3).map((call) => call.args[0])).toEqual(["clone", "install", "run"])
-    expect(calls[0].args).toContain("https://gh-proxy.com/https://github.com/zhuweiyou/codearts2api.git")
+    expect(calls[0].args).toContain("https://gh-proxy.com/https://github.com/2384418321/codearts2api.git")
     expect(calls[1].args).toContain("--frozen-lockfile")
     expect(calls[2].args).toContain("build")
 

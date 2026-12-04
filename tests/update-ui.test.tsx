@@ -13,6 +13,17 @@ vi.mock("../web/api/update.ts", () => ({
   checkForUpdates: vi.fn(),
   applyUpdate: vi.fn(),
   saveUpdateProxy: vi.fn(),
+  getUpstreamStatus: vi.fn(async () => ({
+    currentVersion: "0.1.16",
+    proxy: "https://gh-proxy.com/",
+    phase: "idle",
+    updateAvailable: false,
+    sourceUpdateSupported: true,
+    currentUpstream: "fcc3c13",
+    upstreamUpdateAvailable: false,
+  })),
+  checkUpstream: vi.fn(),
+  applyUpstream: vi.fn(),
 }))
 
 const state = {
@@ -21,14 +32,14 @@ const state = {
   phase: "idle",
   updateAvailable: true,
   sourceUpdateSupported: true,
-  message: "发现新版本 0.1.17",
-  latest: {
-    tag: "v0.1.17",
-    version: "0.1.17",
-    name: "v0.1.17",
-    body: "- feat: 在线更新\n- fix: 版本号展示",
-    url: "https://github.com/zhuweiyou/codearts2api/releases/tag/v0.1.17",
-    publishedAt: "2026-11-28T00:00:00Z",
+  appBranch: "deploy/trae-member-production",
+  currentAppCommit: "0000000000",
+  message: "fork 分支有新提交 abc1234",
+  latestApp: {
+    sha: "abc1234000000000000000000000000000000000",
+    shortSha: "abc1234",
+    message: "- feat: 在线更新\n- fix: 版本号展示",
+    date: "2026-11-28T00:00:00Z",
   },
 }
 
@@ -88,7 +99,7 @@ describe("update UI", () => {
     )
     fireEvent.click(await screen.findByRole("button", { name: "检查更新" }))
     await waitFor(() => expect(checkForUpdates).toHaveBeenCalledOnce())
-    fireEvent.click(screen.getByRole("button", { name: /更新到 v0\.1\.17/ }))
+    fireEvent.click(screen.getByRole("button", { name: /更新到 abc1234/ }))
     await waitFor(() => expect(applyUpdate).toHaveBeenCalledOnce())
     expect(confirm).toHaveBeenCalledOnce()
     confirm.mockRestore()
@@ -131,7 +142,7 @@ describe("update UI", () => {
         <UpdatePage />
       </MemoryRouter>,
     )
-    fireEvent.click(await screen.findByRole("button", { name: /更新到 v0\.1\.17/ }))
+    fireEvent.click(await screen.findByRole("button", { name: /更新到 abc1234/ }))
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("socket hang up"))
     await waitFor(() => expect(screen.getByText("更新成功")).toBeTruthy(), { timeout: 4000 })
     expect(screen.queryByRole("alert")).toBeNull()
@@ -175,6 +186,6 @@ describe("update UI", () => {
       </MemoryRouter>,
     )
     expect((await screen.findByText(/容器镜像/)).textContent).toContain("容器镜像")
-    expect((screen.getByRole("button", { name: /更新到 v0\.1\.17/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole("button", { name: /更新到 abc1234/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
