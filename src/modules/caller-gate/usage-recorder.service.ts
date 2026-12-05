@@ -96,9 +96,9 @@ export function createUsageRecorder({ logDir, logger }: { logDir: string; logger
         if (data === "" || data === "[DONE]") continue
         try {
           const obj = JSON.parse(data)
-          const isResponsesEnd = obj?.type === "response.completed" || obj?.type === "response.incomplete"
+          const isResponsesEnd = ["response.completed", "response.incomplete", "response.failed"].includes(obj?.type)
           takeUsage(isResponsesEnd ? obj.response : obj)
-          const err = obj && obj.error
+          const err = obj?.error ?? (obj?.type === "response.failed" ? obj.response?.error : null)
           if (err && typeof err === "object" && (err.code || err.message)) streamError = err
         } catch {
           /* 非 JSON 帧，忽略 */
