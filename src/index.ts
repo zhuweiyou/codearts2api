@@ -25,6 +25,10 @@ import { createCallerGate } from "./modules/caller-gate/caller-gate.service.ts"
 import { createUpstreamKeyReader } from "./modules/gateway/gateway-key.service.ts"
 import { APP_VERSION } from "./generated/version.ts"
 import { resolvePort, resolveHost, resolveProxyGateway, resolveAdminAuth } from "./config/env.ts"
+import { hardenStdStreams } from "./core/logger.ts"
+
+// 最先执行：stdout/stderr 写盘失败(ENOSPC/EPIPE)不再让整个服务崩溃循环。见 core/logger.ts。
+hardenStdStreams()
 
 const host = await createHost()
 const port = resolvePort()
