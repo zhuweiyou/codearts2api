@@ -8,8 +8,7 @@
 
 import { test } from "vite-plus/test"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { startTestApp, rpc } from "./helpers"
 
@@ -33,6 +32,13 @@ import { startTestApp, rpc } from "./helpers"
  */
 const MIN_PROVIDERS = 4
 
+/**
+ * 反代 `/v1/models` 应与直连网关**返回同一目录**。
+ *
+ * 本仓库是薄胶水：不在网关层做「按账号可见性过滤」（那属于上游 provider 能力，
+ * 本托管 fork 在自己的部署副本里通过补丁/迁移 PR 实现）。因此在纯上游环境下，
+ * 反代目录必须与直连完全一致 —— 这条断言守住「反代不额外增删模型」。
+ */
 async function assertProxyMatchesDirect(app: any, status: any) {
   const key = status.value.apiKey.value
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`
@@ -45,24 +51,12 @@ async function assertProxyMatchesDirect(app: any, status: any) {
       fetch(`${app.origin}/v1/models`, { headers }).then((response) => response.json()),
       fetch(`${directOrigin}/v1/models`, { headers }).then((response) => response.json()),
     ])
-    const providers = [...new Set(direct.data.map((model: any) => String(model.id).split("/")[0]))]
-    const visible = await rpc(app.origin, "gateway.modelVisibility", { providers })
-    assert.equal(visible.ok, true, JSON.stringify(visible))
-    const visibility = new Map(visible.value.visibility.map((entry) => [entry.provider, entry.visible]))
-    const hasDirect = direct.data.some((model: any) => {
-      const provider = String(model.id).split("/")[0]
-      return provider !== "aggregate" && provider !== "jet-hub-auto" && visibility.get(provider) === true
-    })
-    expected = direct.data.filter((model: any) => {
-      const provider = String(model.id).split("/")[0]
-      if (provider === "aggregate" || provider === "jet-hub-auto") return hasDirect
-      return visibility.get(provider) === true
-    })
+    expected = direct.data
     actual = proxied.data
     if (JSON.stringify(actual) === JSON.stringify(expected)) return
     await new Promise((resolve) => setTimeout(resolve, 100))
   } while (Date.now() < deadline)
-  assert.deepEqual(actual, expected, "反代目录应等于直连目录按账号可见性过滤后的结果")
+  assert.deepEqual(actual, expected, "反代目录应与直连目录完全一致（薄胶水不额外过滤）")
 }
 
 test("插件在无 DSH 的纯 cordis 宿主上完整加载", async (t) => {
@@ -133,91 +127,6 @@ test("未知 RPC 方法回可读错误而不是崩掉", async (t) => {
   assert.ok(result.ok === false || result.ok === true, "应返回规范的 rpc 信封")
 })
 
-test("模型可见性 RPC 只返回渠道布尔状态", async (t) => {
-  const app = await startTestApp()
-  t.onTestFinished(() => app.close())
-
-  const result = await rpc(app.origin, "gateway.modelVisibility", { providers: ["codearts", "unknown-provider"] })
-  assert.equal(result.ok, true, JSON.stringify(result))
-  assert.deepEqual(result.value.visibility, [
-    { provider: "codearts", visible: false },
-    { provider: "unknown-provider", visible: true },
-  ])
-  assert.deepEqual(Object.keys(result.value), ["visibility"])
-  assert.doesNotMatch(JSON.stringify(result), /credential|apiKey|accountId/i)
-})
-
-test("账号启用状态变化实时反映在 /v1/models", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "c2a-model-visibility-"))
-  mkdirSync(join(home, "jet-hub"), { recursive: true })
-  writeFileSync(
-    join(home, ".credentials.yaml"),
-    'BUDDY_VISIBILITY_TEST: \'{"access_token":"test-token","expires_at":"2030-01-01T00:00:00Z"}\'\n',
-    { mode: 0o600 },
-  )
-  writeFileSync(
-    join(home, "jet-hub", "state.json"),
-    JSON.stringify({
-      accounts: [
-        {
-          id: "buddy-visibility-test",
-          provider: "buddy",
-          enabled: true,
-          credentialRef: "BUDDY_VISIBILITY_TEST",
-          createdAt: Date.now(),
-        },
-      ],
-      disabledModels: {},
-    }),
-  )
-  const app = await startTestApp({ home })
-  t.onTestFinished(() => app.close())
-  const status = await rpc(app.origin, "gateway.getEnabled", {})
-  const key = status.value.apiKey.value
-  const readModels = async () => {
-    const response = await fetch(`${app.origin}/v1/models`, { headers: { authorization: `Bearer ${key}` } })
-    assert.equal(response.status, 200)
-    return (await response.json()).data.map((model: any) => model.id)
-  }
-
-  const enabled = await readModels()
-  assert.ok(
-    enabled.some((id: string) => id.startsWith("buddy/")),
-    "有启用账号的渠道应保留模型",
-  )
-  assert.ok(
-    enabled.some((id: string) => id.startsWith("aggregate/")),
-    "有可用渠道时应保留聚合路由",
-  )
-  assert.ok(!enabled.some((id: string) => id.startsWith("codearts/")), "无账号渠道不应出现")
-  await assertProxyMatchesDirect(app, status)
-
-  const updated = await rpc(app.origin, "account.update", {
-    accountId: "buddy-visibility-test",
-    patch: { enabled: false },
-  })
-  assert.equal(updated.ok, true, JSON.stringify(updated))
-  const anonymousDeadline = Date.now() + 5_000
-  let anonymousVisible = false
-  while (Date.now() < anonymousDeadline) {
-    const visibility = await rpc(app.origin, "gateway.modelVisibility", { providers: ["opencode"] })
-    anonymousVisible = visibility.value?.visibility?.[0]?.visible === true
-    if (anonymousVisible) break
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  assert.equal(anonymousVisible, true, "上游应自动创建可用的 OpenCode 匿名通道")
-  const disabled = await readModels()
-  assert.ok(!disabled.some((id: string) => id.startsWith("buddy/")), "账号停用后应隐藏该渠道")
-  assert.ok(
-    disabled.some((id: string) => id.startsWith("opencode/")),
-    "自动匿名渠道有可用凭据时仍应保留",
-  )
-  assert.ok(
-    disabled.some((id: string) => id.startsWith("aggregate/")),
-    "仍有匿名可用渠道时应保留聚合路由",
-  )
-})
-
 test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   const app = await startTestApp()
   t.onTestFinished(() => app.close())
@@ -238,23 +147,17 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   const proxied = await throughProxy.json()
   assert.equal(proxied.object, "list")
 
-  // ③ 空账号隔离环境下，反代只能返回可见性接口确认有启用账号的渠道。
+  // ③ 薄胶水：反代目录应与直连网关完全一致（不在网关层按可见性过滤）。
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`
   const direct = await fetch(`${directOrigin}/v1/models`, { headers: { authorization: `Bearer ${key}` } })
   assert.equal(direct.status, 200)
   const directIds = (await direct.json()).data.map((model) => model.id)
   assert.ok(directIds.length > 0, "直联网关应保留完整的注册渠道目录")
-  const visible = await rpc(app.origin, "gateway.modelVisibility", {
-    providers: ["codearts", "buddy", "workbuddy", "trae", "opencode"],
-  })
-  assert.equal(visible.ok, true)
-  const visibility = new Map(visible.value.visibility.map((entry) => [entry.provider, entry.visible]))
-  for (const id of proxied.data.map((model) => model.id)) {
-    const provider = id.split("/")[0]
-    if (provider === "aggregate" || provider === "jet-hub-auto") continue
-    assert.equal(visibility.get(provider), true, `${provider} 没有启用账号，不应出现在反代目录`)
-  }
-  assert.ok(!proxied.data.some((model) => model.id.startsWith("codearts/")), "无账号渠道不应出现")
+  assert.deepEqual(
+    proxied.data.map((model) => model.id),
+    directIds,
+    "反代目录应与直连完全一致（不额外过滤）",
+  )
 
   // ④ 只读端点不计入用量。闸门关闭时 /v1/models 也会落到反代的 tapStream，
   //    若不排除，客户端每拉一次模型列表「今日请求」就 +1、成功率被 200 抬高。
