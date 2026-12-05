@@ -3,7 +3,13 @@ import { Readable } from "node:stream"
 
 import { READONLY_V1_PATHS } from "../../core/upstream.ts"
 import { sendAdminJson } from "../../http/security.ts"
-import { createGatewayTargetResolver } from "./gateway.service.ts"
+import {
+  createGatewayTargetResolver,
+  filterGatewayModels,
+  providerIds,
+  readModelVisibility,
+} from "./gateway.service.ts"
+import { decorateGatewayModels } from "./model-rate.ts"
 
 const HOP_BY_HOP = new Set([
   "host",
@@ -46,6 +52,11 @@ export function createGatewayController({ host, callerGate, logger, upstreamTime
         gateEntry = verdict.entry ?? null
         gateModel = verdict.model
         gateBody = verdict.body
+        // 重写 body 后必须同步 content-length，否则 fetch 抛 UND_ERR_REQ_CONTENT_LENGTH_MISMATCH。
+        if (gateBody !== undefined) {
+          headers.delete("content-length")
+          headers.set("content-length", String(Buffer.byteLength(gateBody)))
+        }
         const upstreamKey = await callerGate.upstreamKey()
         if (upstreamKey) headers.set("authorization", `Bearer ${upstreamKey}`)
         if (gateEntry?.id) headers.set("x-caller-id", String(gateEntry.id))
@@ -73,13 +84,20 @@ export function createGatewayController({ host, callerGate, logger, upstreamTime
       return
     }
 
-    if (callerGate && gateEntry && url.pathname === "/v1/models" && upstream.ok) {
+    if (url.pathname === "/v1/models" && upstream.ok) {
+      const clone = upstream.clone()
       try {
-        const payload = await upstream.json()
-        callerGate.sendJson(response, 200, callerGate.filterModels(payload, gateEntry))
+        const payload = await clone.json()
+        const visibility = await readModelVisibility(host, providerIds(host))
+        const filtered = decorateGatewayModels(filterGatewayModels(payload, visibility))
+        if (callerGate && gateEntry) callerGate.sendJson(response, 200, callerGate.filterModels(filtered, gateEntry))
+        else sendAdminJson(response, 200, filtered)
+        // 成功路径消费掉原始 body，避免高频模型列表持有额外连接/缓冲。
+        void upstream.body?.cancel?.().catch(() => {})
         return
       } catch {
-        /* 解析失败就退回原始流 */
+        // 解析失败：取消副本、退回原始流转发。
+        void clone.body?.cancel?.().catch(() => {})
       }
     }
 

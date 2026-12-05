@@ -82,7 +82,7 @@ test("总览按实时状态展示影响数量与渠道设置弹窗链接，直�
   assert.equal(screen.queryByLabelText("全局代理状态"), null)
 })
 
-test("页头仅保留总览/渠道管理/调用方三个导航链接，不渲染设置选项卡", async () => {
+test("页头保留总览/渠道管理/调用方导航链接，不渲染设置选项卡", async () => {
   await act(async () => {
     render(
       <MemoryRouter initialEntries={["/overview"]}>

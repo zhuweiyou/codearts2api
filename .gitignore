@@ -50,3 +50,6 @@ npm-debug.log*
 dist/
 build/
 dist-server
+
+# 构建时由 scripts/version.mjs 生成
+src/generated/

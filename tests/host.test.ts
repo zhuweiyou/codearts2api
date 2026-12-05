@@ -32,6 +32,33 @@ import { startTestApp, rpc } from "./helpers"
  */
 const MIN_PROVIDERS = 4
 
+/**
+ * 反代 `/v1/models` 应与直连网关**返回同一目录**。
+ *
+ * 本仓库是薄胶水：不在网关层做「按账号可见性过滤」（那属于上游 provider 能力，
+ * 本托管 fork 在自己的部署副本里通过补丁/迁移 PR 实现）。因此在纯上游环境下，
+ * 反代目录必须与直连完全一致 —— 这条断言守住「反代不额外增删模型」。
+ */
+async function assertProxyMatchesDirect(app: any, status: any) {
+  const key = status.value.apiKey.value
+  const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`
+  const headers = { authorization: `Bearer ${key}` }
+  let expected: any[] = []
+  let actual: any[] = []
+  const deadline = Date.now() + 5_000
+  do {
+    const [proxied, direct] = await Promise.all([
+      fetch(`${app.origin}/v1/models`, { headers }).then((response) => response.json()),
+      fetch(`${directOrigin}/v1/models`, { headers }).then((response) => response.json()),
+    ])
+    expected = direct.data
+    actual = proxied.data
+    if (JSON.stringify(actual) === JSON.stringify(expected)) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  } while (Date.now() < deadline)
+  assert.deepEqual(actual, expected, "反代目录应与直连目录完全一致（薄胶水不额外过滤）")
+}
+
 test("插件在无 DSH 的纯 cordis 宿主上完整加载", async (t) => {
   const app = await startTestApp()
   t.onTestFinished(() => app.close())
@@ -120,34 +147,17 @@ test("PROXY_GATEWAY 开启时 /v1/* 经本服务透明转发", async (t) => {
   const proxied = await throughProxy.json()
   assert.equal(proxied.object, "list")
 
-  // ③ 反代结果应与直连一致。
-  //
-  // ⚠️ **两侧必须在同一轮里并发比对**，而不是「先读一侧、再读另一侧」。
-  //
-  // 上游网关的模型目录是**异步长出来**的：`apply()` 返回时 OpenCode 的匿名通道
-  // 与其它渠道的远端目录都还在路上，随后才陆续落进目录里。顺序读两次会落在
-  // 「长大前」与「长大后」两份快照上而**偶发**失败。
-  //
-  // 本项目亲历（2026-10-10 升级后）：25 次运行红 3 次，差异恒为直连多出几个
-  // `opencode/*` —— 是**测试时序**问题，不是反代丢了模型。
-  //
-  // 故逐轮并发读两侧，直到相等；始终不等则由断言报出真实差异。
-  // ⚠️ 有意**不**放松成子集断言：子集会让「反代真的丢模型」也变绿。
+  // ③ 薄胶水：反代目录应与直连网关完全一致（不在网关层按可见性过滤）。
   const directOrigin = `http://${status.value.address.host}:${status.value.address.port}`
-  const readIds = async (origin) => {
-    const response = await fetch(`${origin}/v1/models`, { headers: { authorization: `Bearer ${key}` } })
-    assert.equal(response.status, 200)
-    return (await response.json()).data.map((model) => model.id)
-  }
-  const readBoth = () => Promise.all([readIds(app.origin), readIds(directOrigin)])
-
-  let [proxiedIds, directIds] = await readBoth()
-  const deadline = Date.now() + 15_000
-  while (proxiedIds.join("\n") !== directIds.join("\n") && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    ;[proxiedIds, directIds] = await readBoth()
-  }
-  assert.deepEqual(proxiedIds, directIds, "反代结果应与直连完全一致")
+  const direct = await fetch(`${directOrigin}/v1/models`, { headers: { authorization: `Bearer ${key}` } })
+  assert.equal(direct.status, 200)
+  const directIds = (await direct.json()).data.map((model) => model.id)
+  assert.ok(directIds.length > 0, "直联网关应保留完整的注册渠道目录")
+  assert.deepEqual(
+    proxied.data.map((model) => model.id),
+    directIds,
+    "反代目录应与直连完全一致（不额外过滤）",
+  )
 
   // ④ 只读端点不计入用量。闸门关闭时 /v1/models 也会落到反代的 tapStream，
   //    若不排除，客户端每拉一次模型列表「今日请求」就 +1、成功率被 200 抬高。

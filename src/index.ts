@@ -21,8 +21,14 @@
 import { createHost } from "./host/host.ts"
 import { createHttpServer } from "./server.ts"
 import { createCallerGate } from "./modules/caller-gate/caller-gate.service.ts"
+
 import { createUpstreamKeyReader } from "./modules/gateway/gateway-key.service.ts"
+import { APP_VERSION } from "./generated/version.ts"
 import { resolvePort, resolveHost, resolveProxyGateway, resolveAdminAuth } from "./config/env.ts"
+import { hardenStdStreams } from "./core/logger.ts"
+
+// 最先执行：stdout/stderr 写盘失败(ENOSPC/EPIPE)不再让整个服务崩溃循环。见 core/logger.ts。
+hardenStdStreams()
 
 const host = await createHost()
 const port = resolvePort()
@@ -51,6 +57,7 @@ await new Promise((resolve, reject) => {
 
 const shown = bind === "0.0.0.0" ? "127.0.0.1" : bind
 console.log(`[codearts2api] 管理界面 http://${shown}:${port}/admin`)
+console.log(`[codearts2api] version: ${APP_VERSION}`)
 console.log(`[codearts2api] state home: ${host.home}`)
 console.log(`[codearts2api] 已注册路由: ${[...host.routes.keys()].join(", ") || "（无）"}`)
 if (proxyGateway) console.log(`[codearts2api] /v1/* 已反代到本机插件网关（PROXY_GATEWAY=0 可关闭）`)

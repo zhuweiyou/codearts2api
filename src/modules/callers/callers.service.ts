@@ -123,7 +123,13 @@ export function createCallersService(options: CallersServiceOptions) {
       if (error?.code !== "ENOENT") throw error
       return { version: STORE_VERSION, _comment: STORE_COMMENT, groups: [], keys: [] }
     }
-    const parsed = JSON.parse(text)
+    let parsed: any
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      // 文件损坏时降级为空店，避免整个 /admin/callers/api 500（与 caller-gate 的容错一致）。
+      return { version: STORE_VERSION, _comment: STORE_COMMENT, groups: [], keys: [] }
+    }
     return {
       version: parsed.version ?? STORE_VERSION,
       _comment: parsed._comment ?? STORE_COMMENT,
