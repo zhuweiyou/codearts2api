@@ -3,7 +3,6 @@ import { test } from "vite-plus/test"
 
 import { decorateGatewayModels, modelRateLabelOf, stripModelRate } from "../src/modules/gateway/model-rate.ts"
 
-const { parseModelRoute } = await import("../node_modules/dsh-providers-hub/lib/openai-gateway/messages.js")
 
 test("从模型展示名提取末尾费率，支持倍数、箭头促销与免费", () => {
   assert.equal(modelRateLabelOf("Qwen4-Max · x0.08"), "x0.08")
@@ -59,22 +58,3 @@ test("请求中的带费率 id 会还原成真实模型 id", () => {
   assert.equal(stripModelRate("trae/qwen4-max"), "trae/qwen4-max")
 })
 
-test("上游路由解析会剥离展示用费率后缀", () => {
-  assert.deepEqual(parseModelRoute("trae/qwen4-max · x0.08"), {
-    provider: "trae",
-    model: "qwen4-max",
-  })
-  assert.deepEqual(parseModelRoute("qodercn/qmodel · 免费"), {
-    provider: "qodercn",
-    model: "qmodel",
-  })
-  assert.deepEqual(parseModelRoute("trae/qwen4-max"), {
-    provider: "trae",
-    model: "qwen4-max",
-  })
-  // 模型名本身含 `·` 但不是费率时必须原样保留。
-  assert.deepEqual(parseModelRoute("trae/model · preview"), {
-    provider: "trae",
-    model: "model · preview",
-  })
-})

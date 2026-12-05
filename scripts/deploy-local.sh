@@ -29,12 +29,10 @@ rsync -a --exclude=data --exclude=node_modules --exclude=dist --exclude=dist-ser
 echo "[2/7] 干净安装依赖"
 ( cd "$STAGING" && pnpm install >/dev/null 2>&1 )
 
-echo "[3/7] 复用已构建的上游 lib 并重打补丁"
+echo "[3/7] 复用已构建的上游 lib"
 if [[ -d "$APP/node_modules/dsh-providers-hub/lib" ]]; then
   rsync -a --delete "$APP/node_modules/dsh-providers-hub/lib/" "$STAGING/node_modules/dsh-providers-hub/lib/"
 fi
-# 若 staging 的上游 lib 仍是旧补丁状态，反向回滚本地新 sweep 之前先尝试（失败忽略）
-( cd "$STAGING" && node scripts/apply-upstream-patches.mjs )
 
 echo "[4/7] 构建（VERSION=$VERSION）"
 ( cd "$STAGING" && CODEARTS2API_VERSION="$VERSION" pnpm run build >/dev/null 2>&1 )

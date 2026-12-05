@@ -24,7 +24,6 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 COPY . .
 ARG CODEARTS2API_VERSION
 ENV CODEARTS2API_VERSION=$CODEARTS2API_VERSION
-RUN node scripts/apply-upstream-patches.mjs
 RUN pnpm run build
 
 # 剪掉 devDependencies：运行期只需要 express / @deepseek-ai/* / dsh-providers-hub。

@@ -58,8 +58,6 @@ jobs:
           version: 11
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Apply upstream patches (lib + client)
-        run: node scripts/apply-upstream-patches.mjs
       - name: Lint (vp lint)
         run: pnpm exec vp lint
       - name: Type check (web)
