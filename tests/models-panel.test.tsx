@@ -284,3 +284,85 @@ test("会员页签选中后数据刷新为 0 条时自动回落到全部", async
   assert.ok(view.container.querySelector('[data-model="plain-model"]'))
   assert.equal(view.container.querySelector('[data-model="member-model"]'), null)
 })
+
+test("聚合渠道不显示无账号，改为展示参与轮换的渠道数或跨渠道兜底", async () => {
+  document.body.innerHTML = `
+    <div class="dim-jh-providerRow" data-provider="aggregate">
+      <button class="dim-jh-provider" aria-selected="true">
+        <span class="dim-jh-providerLabel"><strong>聚合 (跨渠道)</strong></span>
+      </button>
+    </div>
+  `
+  const models = [
+    {
+      id: "auto",
+      name: "Auto（聚合 · 跨渠道）",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+      activeChannels: 4,
+      totalChannels: 6,
+    },
+    {
+      id: "minimax-m4",
+      name: "minimax-m4",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+      activeChannels: 3,
+      totalChannels: 6,
+    },
+    {
+      id: "fallback-only",
+      name: "fallback-only",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+    },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        provider: "aggregate",
+        isAggregate: true,
+        models,
+        counts: { total: 3, usable: 3, partial: 0, limited: 0, off: 0, dead: 0 },
+      }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  assert.ok(view.getByRole("heading", { name: "聚合 (跨渠道) 模型开关" }))
+  assert.equal(view.queryByText("无账号"), null)
+  assert.ok(view.container.querySelector('[data-model="auto"]')?.textContent?.includes("4/6 渠道参与"))
+  assert.ok(view.container.querySelector('[data-model="minimax-m4"]')?.textContent?.includes("3/6 渠道参与"))
+  assert.ok(view.container.querySelector('[data-model="fallback-only"]')?.textContent?.includes("跨渠道"))
+})
+
+test("普通渠道在没有启用账号时仍正常显示无账号", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        provider: "codearts",
+        isAggregate: false,
+        models: [{ id: "m1", name: "m1", state: "ok", disabled: false, enabledAccounts: 0, usableAccounts: 0 }],
+        counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
+      }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  assert.ok(view.getByRole("heading", { name: "CodeArts 可用模型" }))
+  assert.ok(view.getByText("无账号"))
+})
