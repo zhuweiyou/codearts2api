@@ -103,6 +103,29 @@ function summarizeAggregateChannels(catalog: any): Map<string, { activeChannels:
 export interface ModelsServiceOptions {
   rpc: (method: string, payload?: any) => Promise<any>
   logger?: Logger
+  /**
+   * DuMate（第三方插件渠道）的 service。
+   *
+   * ⚠️ 它的模型开关**不走** `model.setDisabled`：那是上游
+   * `dsh-providers-hub` 的黑名单，而 `dumate` 的 `listModels` 由第三方插件
+   * 现场生成、只认它自己 `state.json.models[id] !== false`。实测走上游 RPC
+   * 会「成功返回但目录一条不少」⇒ 必须转发给插件。见 `dumate.service.ts`。
+   */
+  dumate?: {
+    live: boolean
+    state: () => Promise<{
+      accounts: Array<{ id: string; name: string; enabled: boolean }>
+      models: Array<{
+        id: string
+        name: string
+        enabled: boolean
+        context: number
+        maxOutput: number
+        vision: boolean
+      }>
+    }>
+    setModels: (input: { modelIds: unknown; disabled: unknown }) => Promise<unknown>
+  }
 }
 
 export function createModelsService(options: ModelsServiceOptions) {
@@ -119,6 +142,52 @@ export function createModelsService(options: ModelsServiceOptions) {
   async function overview(provider: string) {
     if (!provider) throw new ModelsError(400, "provider 必填")
     const isAggregate = AGGREGATE_PROVIDERS.has(provider)
+
+    /**
+     * DuMate：目录与开关都在第三方插件的 `state.json` 里，与上游黑名单无关。
+     * 这里把它折成和上游**同形状**的 overview，于是「可用模型」那个 Tab、
+     * 计数、开关状态对 dumate 也全部正确（否则会显示「全部已打开」而实际关着）。
+     *
+     * 搭子没有「账号级模型限流」（它的限流是账号级 429 冷却），故每个模型的
+     * `state` 只有 `ok` / `off` 两种，`usableAccounts` 取启用账号数。
+     */
+    if (provider === "dumate" && options.dumate?.live === true) {
+      const state = await options.dumate.state()
+      /**
+       * ⚠️ **不能**用上游 `account.list` 取账号数：那是
+       * `dsh-providers-hub` 的账号池，`dumate` 的账号存在第三方插件的
+       * `state.json` 里 ⇒ 上游会返回 `{accounts: []}`，界面于是把 22 个模型
+       * 全标成「无账号」（真实踩过）。
+       */
+      const accounts = state.accounts
+      const enabledCount = accounts.filter((account) => account.enabled).length
+      const rows = state.models.map((model) => ({
+        id: model.id,
+        name: model.name,
+        disabled: !model.enabled,
+        dead: false,
+        isFree: false,
+        state: model.enabled ? "ok" : "off",
+        limitedAccounts: 0,
+        usableAccounts: enabledCount,
+        enabledAccounts: enabledCount,
+        nextResetAt: null,
+      }))
+      return {
+        provider,
+        now: Date.now(),
+        models: rows,
+        counts: summarizeCounts(rows),
+        accounts: accounts.map((account) => ({
+          id: account.id,
+          nickname: account.name || account.id,
+          enabled: account.enabled,
+        })),
+        accountsError: null,
+        providerStatus: null,
+      }
+    }
+
     const value = await rpc("model.list", { provider })
     const models = Array.isArray(value?.models) ? value.models : []
     const now = Date.now()
@@ -159,6 +228,12 @@ export function createModelsService(options: ModelsServiceOptions) {
   async function toggle({ provider, modelId, disabled }: any) {
     if (!provider || !modelId) throw new ModelsError(400, "provider 与 modelId 必填")
     if (typeof disabled !== "boolean") throw new ModelsError(400, "disabled 必须是布尔值（上游不做默认值猜测）")
+    // DuMate：写插件自己的 state.json.models（上游黑名单对它零作用，见 options.dumate 注释）。
+    if (provider === "dumate" && options.dumate?.live === true) {
+      await options.dumate.setModels({ modelIds: [modelId], disabled })
+      logger?.info?.(`[models] ${disabled ? "关闭" : "打开"} ${provider}/${modelId}（插件侧）`)
+      return { ok: true, warnings: [] }
+    }
     const value = await rpc("model.setDisabled", { provider, modelId, disabled })
     logger?.info?.(`[models] ${disabled ? "关闭" : "打开"} ${provider}/${modelId}`)
     return { ok: true, warnings: value?.warnings ?? [] }
@@ -168,6 +243,11 @@ export function createModelsService(options: ModelsServiceOptions) {
     if (!provider || !Array.isArray(modelIds) || modelIds.length === 0)
       throw new ModelsError(400, "provider 与 modelIds（非空数组）必填")
     if (typeof disabled !== "boolean") throw new ModelsError(400, "disabled 必须是布尔值")
+    if (provider === "dumate" && options.dumate?.live === true) {
+      await options.dumate.setModels({ modelIds, disabled })
+      logger?.info?.(`[models] ${provider} 批量${disabled ? "关闭" : "打开"} ${modelIds.length} 个（插件侧）`)
+      return { ok: true, warnings: [] }
+    }
     const value = await rpc("model.setDisabledMany", { provider, modelIds, disabled })
     logger?.info?.(`[models] ${provider} 批量${disabled ? "关闭" : "打开"} ${modelIds.length} 个`)
     return { ok: true, warnings: value?.warnings ?? [] }

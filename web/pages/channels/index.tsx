@@ -5,6 +5,7 @@ import { hostRpcCall } from "../../api/rpc"
 import { ensureUpstreamPage } from "../../api/upstream"
 import { CreditsStaleBadge } from "./CreditsStaleBadge"
 import { DoubaoCookieGuide } from "./DoubaoCookieGuide"
+import { DumateChannel } from "./DumateChannel"
 import { MobileProviderPicker } from "./MobileProviderPicker"
 import { ModelsPanelHost } from "./ModelsPanelHost"
 import { RaccoonProxyPool } from "./RaccoonProxyPool"
@@ -49,6 +50,7 @@ export default function ChannelsPage() {
       <CreditsStaleBadge />
       <MobileProviderPicker />
       <ModelsPanelHost />
+      <DumateChannel />
     </div>
   )
 }
