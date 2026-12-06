@@ -366,3 +366,82 @@ test("普通渠道在没有启用账号时仍正常显示无账号", async () =>
   assert.ok(view.getByRole("heading", { name: "CodeArts 可用模型" }))
   assert.ok(view.getByText("无账号"))
 })
+
+test("聚合模型无参与渠道时标为「无参与渠道」并支持筛选及刷新回落", async () => {
+  document.body.innerHTML = `
+    <div class="dim-jh-providerRow" data-provider="aggregate">
+      <button class="dim-jh-provider" aria-selected="true">
+        <span class="dim-jh-providerLabel"><strong>聚合 (跨渠道)</strong></span>
+      </button>
+    </div>
+  `
+  const firstData = {
+    provider: "aggregate",
+    isAggregate: true,
+    models: [
+      {
+        id: "m-ok",
+        name: "m-ok",
+        state: "ok",
+        disabled: false,
+        activeChannels: 1,
+        totalChannels: 2,
+      },
+      {
+        id: "m-none",
+        name: "m-none",
+        state: "unavailable",
+        disabled: false,
+        activeChannels: 0,
+        totalChannels: 2,
+      },
+    ],
+    counts: { total: 2, usable: 1, partial: 0, limited: 0, unavailable: 1, off: 0, dead: 0 },
+  }
+  const nextData = {
+    provider: "aggregate",
+    isAggregate: true,
+    models: [
+      {
+        id: "m-ok",
+        name: "m-ok",
+        state: "ok",
+        disabled: false,
+        activeChannels: 2,
+        totalChannels: 2,
+      },
+    ],
+    counts: { total: 1, usable: 1, partial: 0, limited: 0, unavailable: 0, off: 0, dead: 0 },
+  }
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => firstData })
+    .mockResolvedValueOnce({ ok: true, json: async () => nextData })
+  vi.stubGlobal("fetch", fetchMock)
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  const noneRow = view.container.querySelector('[data-model="m-none"]')!
+  assert.equal(noneRow.getAttribute("data-state"), "unavailable")
+  assert.ok(noneRow.textContent?.includes("无参与渠道"))
+  assert.ok(noneRow.textContent?.includes("0/2 渠道参与"))
+  assert.equal(noneRow.textContent?.includes("可用"), false)
+  assert.equal(view.queryByText("无账号"), null)
+
+  fireEvent.click(view.getByRole("button", { name: /^可用 / }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="m-ok"]'))
+  assert.equal(view.container.querySelector('[data-model="m-none"]'), null)
+
+  fireEvent.click(view.getByRole("button", { name: /^无参与渠道 / }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="m-none"]'))
+  assert.equal(view.container.querySelector('[data-model="m-ok"]'), null)
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000)
+  })
+  assert.equal(view.queryByRole("button", { name: /^无参与渠道 / }), null)
+  assert.ok(view.container.querySelector('[data-model="m-ok"]'))
+})

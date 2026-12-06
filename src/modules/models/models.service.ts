@@ -58,7 +58,7 @@ function summarize(models: any[], accounts: any[], now: number) {
 }
 
 function summarizeCounts(rows: any[]) {
-  const counts: any = { total: rows.length, ok: 0, partial: 0, limited: 0, off: 0, dead: 0, usable: 0 }
+  const counts: any = { total: rows.length, ok: 0, partial: 0, limited: 0, unavailable: 0, off: 0, dead: 0, usable: 0 }
   for (const r of rows) if (counts[r.state] !== undefined) counts[r.state] += 1
   counts.usable = counts.ok + counts.partial
   return counts
@@ -68,7 +68,7 @@ function isAllowedCandidate(candidate: any): boolean {
   return candidate?.state === "allowed" || (candidate?.state === undefined && candidate?.rejected !== true)
 }
 
-/** 从 `aggregate.catalog` 提取每个虚拟模型及 `auto` 的参与渠道数 / 总候选渠道数。 */
+/** 从 `aggregate.catalog` 提取每个虚拟模型及 `auto` 的参与渠道数 / 总候选渠道数（按 provider 去重）。 */
 function summarizeAggregateChannels(catalog: any): Map<string, { activeChannels: number; totalChannels: number }> {
   const byModel = new Map<string, { activeChannels: number; totalChannels: number }>()
   const entries = Array.isArray(catalog?.models) ? catalog.models : []
@@ -80,16 +80,20 @@ function summarizeAggregateChannels(catalog: any): Map<string, { activeChannels:
   for (const entry of entries) {
     const key = typeof entry?.canonicalId === "string" ? entry.canonicalId : ""
     const candidates = Array.isArray(entry?.candidates) ? entry.candidates : []
-    let activeChannels = 0
-    for (const candidate of candidates) {
-      const p = typeof candidate?.provider === "string" ? candidate.provider : ""
-      if (p) totalProviders.add(p)
+    const modelTotalProviders = new Set<string>()
+    const modelActiveProviders = new Set<string>()
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i]
+      const rawProvider = typeof candidate?.provider === "string" ? candidate.provider : ""
+      const providerKey = rawProvider || `#${i}`
+      modelTotalProviders.add(providerKey)
+      if (rawProvider) totalProviders.add(rawProvider)
       if (isAllowedCandidate(candidate)) {
-        activeChannels += 1
-        if (p) activeProviders.add(p)
+        modelActiveProviders.add(providerKey)
+        if (rawProvider) activeProviders.add(rawProvider)
       }
     }
-    if (key) byModel.set(key, { activeChannels, totalChannels: candidates.length })
+    if (key) byModel.set(key, { activeChannels: modelActiveProviders.size, totalChannels: modelTotalProviders.size })
   }
 
   byModel.set("auto", { activeChannels: activeProviders.size, totalChannels: totalProviders.size })
@@ -127,7 +131,9 @@ export function createModelsService(options: ModelsServiceOptions) {
     const channelStats = aggCatalogRes ? summarizeAggregateChannels(aggCatalogRes) : null
     const rows = summarize(models, accounts, now).map((row) => {
       const stats = channelStats?.get(row.id)
-      return stats ? { ...row, ...stats } : row
+      if (!stats) return row
+      const state = isAggregate && row.state === "ok" && stats.activeChannels === 0 ? "unavailable" : row.state
+      return { ...row, ...stats, state }
     })
     return {
       provider,

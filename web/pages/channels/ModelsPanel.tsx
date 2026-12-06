@@ -29,6 +29,7 @@ function fmtReset(ts: any): string {
 function stateText(m: any): string {
   if (m.state === "dead") return "已下架"
   if (m.state === "off") return "已关闭"
+  if (m.state === "unavailable") return "无参与渠道"
   if (m.state === "limited") return "全部限流"
   if (m.state === "partial") return "部分限流"
   return "可用"
@@ -112,6 +113,7 @@ function visibleModels(data: any, q: string, filter: string): any[] {
       if (hay.indexOf(query) < 0) return false
     }
     if (filter === "usable") return m.state === "ok" || m.state === "partial"
+    if (filter === "unavailable") return m.state === "unavailable"
     if (filter === "limited") return m.state === "limited" || m.state === "partial"
     if (filter === "member") return memberHintOf(m) !== null
     if (filter === "off") return m.state === "off" || m.state === "dead"
@@ -133,6 +135,16 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   providerIdRef.current = provider ? provider.id : ""
   activeRef.current = active
   const memberCount = data ? (data.models || []).filter((m: any) => memberHintOf(m) !== null).length : 0
+  const counts = (data && data.counts) || {
+    total: 0,
+    usable: 0,
+    partial: 0,
+    limited: 0,
+    unavailable: 0,
+    off: 0,
+    dead: 0,
+  }
+  const unavailableCount = typeof counts.unavailable === "number" ? counts.unavailable : 0
 
   useEffect(() => {
     const sync = () => {
@@ -186,13 +198,14 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   }, [provider?.id, active])
 
   useEffect(() => {
-    if (filter === "member" && memberCount === 0) setFilter("all")
-  }, [filter, memberCount])
+    if ((filter === "member" && memberCount === 0) || (filter === "unavailable" && unavailableCount === 0)) {
+      setFilter("all")
+    }
+  }, [filter, memberCount, unavailableCount])
 
   if (!provider) return null
 
   const isAggregate = data?.isAggregate === true || provider.id === "aggregate" || provider.id === "jet-hub-auto"
-  const counts = (data && data.counts) || { total: 0, usable: 0, partial: 0, limited: 0, off: 0, dead: 0 }
   const rows = data ? visibleModels(data, q, filter) : []
 
   const onToggle = async (m: any) => {
@@ -217,6 +230,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
 
   const tabs: { id: string; label: string; n: number }[] = [
     { id: "usable", label: "可用", n: counts.usable },
+    ...(unavailableCount > 0 ? [{ id: "unavailable", label: "无参与渠道", n: unavailableCount }] : []),
     { id: "limited", label: "限流", n: counts.limited + counts.partial },
     ...(memberCount > 0 ? [{ id: "member", label: "会员专享", n: memberCount }] : []),
     { id: "off", label: "已关闭", n: counts.off + counts.dead },
@@ -269,6 +283,11 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
             <span className={styles.ok}>
               可用 <b>{counts.usable}</b>
             </span>
+            {unavailableCount > 0 ? (
+              <span className={styles.warn}>
+                无参与渠道 <b>{unavailableCount}</b>
+              </span>
+            ) : null}
             <span className={styles.warn}>
               部分限流 <b>{counts.partial}</b>
             </span>

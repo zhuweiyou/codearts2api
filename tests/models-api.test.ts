@@ -97,3 +97,119 @@ test("modelsService.overview 在 aggregate.catalog 失败时优雅降级，不�
   assert.equal(overview.models.length, 1)
   assert.equal((overview.models[0] as any).totalChannels, undefined)
 })
+
+test("modelsService.overview 同渠道多候选按 provider 去重，全拒绝模型标为 unavailable 且不计入 usable", async () => {
+  const service = createModelsService({
+    rpc: async (method) => {
+      if (method === "model.list") {
+        return {
+          models: [
+            { id: "auto", name: "Auto（聚合 · 跨渠道）" },
+            { id: "dup-one-allowed", name: "dup-one-allowed" },
+            { id: "dup-mixed", name: "dup-mixed" },
+            { id: "all-rejected", name: "all-rejected" },
+            { id: "off-and-rejected", name: "off-and-rejected", disabled: true },
+          ],
+        }
+      }
+      if (method === "aggregate.catalog") {
+        return {
+          models: [
+            {
+              canonicalId: "dup-one-allowed",
+              candidates: [
+                { provider: "p1", realId: "a", state: "allowed" },
+                { provider: "p1", realId: "b", state: "allowed" },
+                { provider: "p2", realId: "c", state: "rejected" },
+              ],
+            },
+            {
+              canonicalId: "dup-mixed",
+              candidates: [
+                { provider: "p1", realId: "a", state: "allowed" },
+                { provider: "p1", realId: "b", state: "rejected" },
+                { provider: "p2", realId: "c", state: "allowed" },
+              ],
+            },
+            {
+              canonicalId: "all-rejected",
+              candidates: [
+                { provider: "p1", realId: "a", state: "rejected" },
+                { provider: "p2", realId: "b", state: "default-rejected" },
+              ],
+            },
+            {
+              canonicalId: "off-and-rejected",
+              candidates: [{ provider: "p1", realId: "a", state: "rejected" }],
+            },
+          ],
+        }
+      }
+      if (method === "provider.status") return { statuses: { aggregate: { enabled: true } } }
+      return {}
+    },
+  })
+
+  const overview = await service.overview("aggregate")
+  const byId = new Map((overview.models as any[]).map((m) => [m.id, m]))
+
+  assert.equal(byId.get("dup-one-allowed").activeChannels, 1)
+  assert.equal(byId.get("dup-one-allowed").totalChannels, 2)
+  assert.equal(byId.get("dup-one-allowed").state, "ok")
+
+  assert.equal(byId.get("dup-mixed").activeChannels, 2)
+  assert.equal(byId.get("dup-mixed").totalChannels, 2)
+  assert.equal(byId.get("dup-mixed").state, "ok")
+
+  assert.equal(byId.get("all-rejected").activeChannels, 0)
+  assert.equal(byId.get("all-rejected").totalChannels, 2)
+  assert.equal(byId.get("all-rejected").state, "unavailable")
+
+  assert.equal(byId.get("off-and-rejected").activeChannels, 0)
+  assert.equal(byId.get("off-and-rejected").state, "off")
+
+  assert.equal(byId.get("auto").activeChannels, 2)
+  assert.equal(byId.get("auto").totalChannels, 2)
+  assert.equal(overview.counts.usable, 3)
+  assert.equal(overview.counts.unavailable, 1)
+  assert.equal(overview.counts.off, 1)
+})
+
+test("modelsService.overview 目录所有候选全被拒绝时 auto 也标为 unavailable", async () => {
+  const service = createModelsService({
+    rpc: async (method) => {
+      if (method === "model.list") {
+        return {
+          models: [
+            { id: "auto", name: "Auto（聚合 · 跨渠道）" },
+            { id: "m1", name: "m1" },
+          ],
+        }
+      }
+      if (method === "aggregate.catalog") {
+        return {
+          models: [
+            {
+              canonicalId: "m1",
+              candidates: [
+                { provider: "p1", realId: "m1", state: "rejected" },
+                { provider: "p2", realId: "m1", state: "default-rejected" },
+              ],
+            },
+          ],
+        }
+      }
+      if (method === "provider.status") return { statuses: { aggregate: { enabled: true } } }
+      return {}
+    },
+  })
+
+  const overview = await service.overview("aggregate")
+  const byId = new Map((overview.models as any[]).map((m) => [m.id, m]))
+  assert.equal(byId.get("auto").activeChannels, 0)
+  assert.equal(byId.get("auto").totalChannels, 2)
+  assert.equal(byId.get("auto").state, "unavailable")
+  assert.equal(byId.get("m1").state, "unavailable")
+  assert.equal(overview.counts.usable, 0)
+  assert.equal(overview.counts.unavailable, 2)
+})
