@@ -29,6 +29,7 @@ function fmtReset(ts: any): string {
 function stateText(m: any): string {
   if (m.state === "dead") return "已下架"
   if (m.state === "off") return "已关闭"
+  if (m.state === "unavailable") return "无参与渠道"
   if (m.state === "limited") return "全部限流"
   if (m.state === "partial") return "部分限流"
   return "可用"
@@ -112,6 +113,7 @@ function visibleModels(data: any, q: string, filter: string): any[] {
       if (hay.indexOf(query) < 0) return false
     }
     if (filter === "usable") return m.state === "ok" || m.state === "partial"
+    if (filter === "unavailable") return m.state === "unavailable"
     if (filter === "limited") return m.state === "limited" || m.state === "partial"
     if (filter === "member") return memberHintOf(m) !== null
     if (filter === "off") return m.state === "off" || m.state === "dead"
@@ -133,6 +135,16 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   providerIdRef.current = provider ? provider.id : ""
   activeRef.current = active
   const memberCount = data ? (data.models || []).filter((m: any) => memberHintOf(m) !== null).length : 0
+  const counts = (data && data.counts) || {
+    total: 0,
+    usable: 0,
+    partial: 0,
+    limited: 0,
+    unavailable: 0,
+    off: 0,
+    dead: 0,
+  }
+  const unavailableCount = typeof counts.unavailable === "number" ? counts.unavailable : 0
 
   useEffect(() => {
     const sync = () => {
@@ -186,12 +198,14 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   }, [provider?.id, active])
 
   useEffect(() => {
-    if (filter === "member" && memberCount === 0) setFilter("all")
-  }, [filter, memberCount])
+    if ((filter === "member" && memberCount === 0) || (filter === "unavailable" && unavailableCount === 0)) {
+      setFilter("all")
+    }
+  }, [filter, memberCount, unavailableCount])
 
   if (!provider) return null
 
-  const counts = (data && data.counts) || { total: 0, usable: 0, partial: 0, limited: 0, off: 0, dead: 0 }
+  const isAggregate = data?.isAggregate === true || provider.id === "aggregate" || provider.id === "jet-hub-auto"
   const rows = data ? visibleModels(data, q, filter) : []
 
   const onToggle = async (m: any) => {
@@ -216,6 +230,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
 
   const tabs: { id: string; label: string; n: number }[] = [
     { id: "usable", label: "可用", n: counts.usable },
+    ...(unavailableCount > 0 ? [{ id: "unavailable", label: "无参与渠道", n: unavailableCount }] : []),
     { id: "limited", label: "限流", n: counts.limited + counts.partial },
     ...(memberCount > 0 ? [{ id: "member", label: "会员专享", n: memberCount }] : []),
     { id: "off", label: "已关闭", n: counts.off + counts.dead },
@@ -225,7 +240,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   return (
     <section className={styles.section} data-c2a-section={provider.id}>
       <div className={styles.head}>
-        <h3 className={styles.title}>{provider.label} 可用模型</h3>
+        <h3 className={styles.title}>{isAggregate ? `${provider.label} 模型开关` : `${provider.label} 可用模型`}</h3>
         <span className={styles.sub}>
           {counts.usable}/{counts.total} 个可用
         </span>
@@ -268,6 +283,11 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
             <span className={styles.ok}>
               可用 <b>{counts.usable}</b>
             </span>
+            {unavailableCount > 0 ? (
+              <span className={styles.warn}>
+                无参与渠道 <b>{unavailableCount}</b>
+              </span>
+            ) : null}
             <span className={styles.warn}>
               部分限流 <b>{counts.partial}</b>
             </span>
@@ -295,8 +315,19 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
                 const isBusy = !!busy[key]
                 const member = memberHintOf(m)
                 const reset = m.nextResetAt !== null && m.nextResetAt !== undefined ? fmtReset(m.nextResetAt) : ""
-                const accText =
-                  m.enabledAccounts > 0 ? m.usableAccounts + "/" + m.enabledAccounts + " 号可用" : "无账号"
+                const hasChannelStats = isAggregate && typeof m.totalChannels === "number" && m.totalChannels > 0
+                const accText = isAggregate
+                  ? hasChannelStats
+                    ? (m.activeChannels ?? 0) + "/" + m.totalChannels + " 渠道参与"
+                    : "跨渠道"
+                  : m.enabledAccounts > 0
+                    ? m.usableAccounts + "/" + m.enabledAccounts + " 号可用"
+                    : "无账号"
+                const accTitle = isAggregate
+                  ? hasChannelStats
+                    ? "该聚合模型参与轮换的候选渠道数 / 总候选渠道数"
+                    : "聚合路由不持有独立账号，复用各渠道账号与额度"
+                  : "已启用账号中还能用该模型的比例"
                 return (
                   <div
                     key={m.id}
@@ -323,7 +354,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
                         {reset}
                       </span>
                     ) : null}
-                    <span className={styles.acc} title="已启用账号中还能用该模型的比例">
+                    <span className={styles.acc} title={accTitle}>
                       {accText}
                     </span>
                     <button
@@ -345,10 +376,21 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
           ) : null}
           {err ? <div className={styles.err}>{err}</div> : null}
           <div className={styles.note}>
-            「可用」＝ 至少还有一个已启用账号没被该模型限流；「全部限流」＝ 所有已启用账号都在重置窗口内。关闭开关后下游{" "}
-            <code>/v1/models</code> 不再列出该模型。标有「会员专享」的模型需要会员 / 订阅账号才能调用
-            （鼠标悬停标签可看渠道给出的具体原因）。该标签仅在渠道上游下发限制原因时显示；未显示不代表一定无需会员，
-            部分渠道的目录接口不提供此信息，调用时才会识别权益不足。
+            {isAggregate ? (
+              <>
+                聚合路由本身不持有独立账号，请求会按各渠道的账号额度自动调度。右侧「X/Y
+                渠道参与」表示当前参与轮换的候选渠道数，可在「轮换配置」中逐条调整；关闭此处开关后，下游{" "}
+                <code>/v1/models</code> 不再列出该聚合模型。
+              </>
+            ) : (
+              <>
+                「可用」＝ 至少还有一个已启用账号没被该模型限流；「全部限流」＝
+                所有已启用账号都在重置窗口内。关闭开关后下游 <code>/v1/models</code>{" "}
+                不再列出该模型。标有「会员专享」的模型需要会员 / 订阅账号才能调用
+                （鼠标悬停标签可看渠道给出的具体原因）。该标签仅在渠道上游下发限制原因时显示；未显示不代表一定无需会员，
+                部分渠道的目录接口不提供此信息，调用时才会识别权益不足。
+              </>
+            )}
           </div>
         </>
       ) : null}
