@@ -1070,3 +1070,55 @@ body {
   margin-right: 0;
   margin-bottom: 16px;
 }
+
+/* ── DuMate 并入渠道管理页 ──────────────────────────────────────────────────
+   DuMate 是第三方插件注册的渠道，上游 rail 里没有它：DumateChannel 往
+   .dim-jh-railScroll 的「已打开」组补一行（类名逐字复用上游
+   .dim-jh-providerRow / .dim-jh-provider），选中时往 .dim-jh-panel 里 portal
+   自己的账号面板（外包装 = .c2a-dumate-panel-host，里面是
+   section.dim-jh-accountSection）。
+   这里只需处理三件事：
+   ① rail 槽位不参与布局；② 未激活时藏起我们的面板；③ 压掉上游那行的选中高亮。
+   ⚠️ 激活后的显示/隐藏**不归这里管** —— 交给 ModelsPanelHost，因为它要切
+      「账号管理 / 可用模型」两个 Tab（它按 .c2a-dumate-panel-host 认这一块，
+      见 ModelsPanelHost.tsx 的 directProviderSection）。 */
+
+/* 我们补的 rail 槽位本身不占格：真正的那一行由 portal 进去的子节点承担。 */
+#admin-root .c2a-dumate-rail-slot {
+  display: contents;
+}
+
+/* 未选中 DuMate 时藏起来。选中后由 ModelsPanelHost 设 inline display 接管
+   （它要在 models Tab 时把自己的面板藏起来），故这里**不能**写 `.c2a-dumate-panel`
+   的无条件 display:none —— 那条会因 inline style 优先级更低而把面板永久藏掉。 */
+#admin-root:not(.c2a-dumate-active) .c2a-dumate-panel-host {
+  display: none;
+}
+
+/* 上游面板内容整体让位（隐藏而不是卸载：点回其它渠道时它的内部状态还在）。
+   `.dim-jh-panel` 的直接子节点里，除了我们这一块和 Tab 管理器注入的两块
+   （data-c2a-tabs / data-c2a-models）全藏起来。 */
+#admin-root.c2a-dumate-active
+  .dim-jh-panel
+  > *:not(.c2a-dumate-panel-host):not([data-c2a-tabs]):not([data-c2a-models]) {
+  display: none !important;
+}
+
+/* 我们补的图标容器：DuMate 的图标是彩色方块，不需要再垫底色（垫了会在圆角外
+   露出一圈灰边），故显式置空 —— 上游按 provider id 给底色，没有 dumate 这条规则
+   时会落到基类的透明底，这里只是把它写明确，避免以后有人「顺手」补一条。 */
+#admin-root .dim-jh-providerIcon.dumate {
+  background: transparent;
+}
+
+/* 选中 dumate 时，上游那一行的选中高亮必须压掉 —— 否则 rail 里两行同时蓝底，
+   用户无法判断「当前在看哪一家」。取值逐项抄自上游 .dim-jh-provider 的**基础**
+   规则（未选中态），因此压掉后与普通行逐像素一致，不是另造一种外观。 */
+#admin-root.c2a-dumate-active
+  .dim-jh-providerRow[data-provider]:not([data-c2a-dumate-row])
+  .dim-jh-provider[aria-selected="true"] {
+  border-color: var(--dsw-alias-border-l2, #eef0f3);
+  color: inherit;
+  background: var(--dsw-alias-bg-layer-3, #fff);
+  box-shadow: 0 2px 8px rgb(31 35 41 / 3%);
+}

@@ -71,6 +71,7 @@ import {
   createCredentialResolver,
 } from "../modules/auto-disable/auto-disable-502.service.ts"
 import { createRaccoonProxyPoolService } from "../modules/raccoon-proxy/raccoon-proxy.service.ts"
+import TimerService from "./timer.service.ts"
 
 /** 凭据文档名（与官方实现一致）。 */
 const CREDENTIALS_FILENAME = ".credentials.yaml"
@@ -288,6 +289,101 @@ export async function createHost() {
   }
   ctx.logger?.info?.(`[codearts2api] 上游契约核对通过：${[...connection.routes.keys()].join(", ")}`)
 
+  // ⑥.5 第三方插件需要的两个宿主服务：`webServer` 与 `timer`。
+  //
+  // ## 为什么必须提供（否则只能重写一遍插件）
+  //
+  // `dsh-dumate-provider` 把自己的**全部**管理能力挂在 `/api/dumate-provider`
+  // 前缀下（`GET /state`、`POST /account/checkin`、`POST /models`、
+  // `POST /cooldown/clear`、`POST /balance/refresh`、`POST /settings` …），
+  // 并靠 `timer` 跑每日签到与 30 分钟一次的余额刷新。
+  //
+  // 两者都用 `ctx.inject(['webServer'|'timer'], …)` 取 —— 缺失时那段回调**永不
+  // 触发**，插件本体照常提供模型，但签到 / 余额 / 冷却全部不可用。本仓库的原则是
+  // **薄胶水**：与其在 dumate.service.ts 里把签到、余额、冷却重实现一遍（必然与
+  // 插件协议漂移），不如把这两个服务就位，让插件自己的 HTTP API 直接工作。
+  //
+  // ## webServer 契约（照插件 `index.js` 的用法）
+  //
+  // ```js
+  // scoped.webServer.register({ kind: 'prefix', path: `/api/${NS}`, handler: api })
+  // ```
+  //
+  // `handlers` 是 `(req, res) => Promise<void>`（node 原生 http 风格）。这里只做
+  // **注册表**，转发与鉴权由本仓库的 Express 负责（见 server.ts）—— 与
+  // `connection` seam 同一思路：不在宿主里复制一遍插件的准入判断。
+  const pluginPrefixes = new Map<string, (req: any, res: any) => Promise<void>>()
+  const webServer = {
+    register(route: { kind?: string; path?: string; handler?: unknown }) {
+      const path = typeof route?.path === "string" ? route.path : ""
+      const handler = route?.handler
+      if (path === "" || typeof handler !== "function") {
+        throw new TypeError("webServer.register: path 必须是非空字符串、handler 必须是函数")
+      }
+      pluginPrefixes.set(path, handler as any)
+      return () => {
+        if (pluginPrefixes.get(path) === handler) pluginPrefixes.delete(path)
+      }
+    },
+  }
+  ctx.provide("webServer", webServer)
+
+  /**
+   * `timer` 契约：`timeout(fn, ms)` / `interval(fn, ms)` 各返回一个 disposer。
+   *
+   * ⚠️ 与 cordis 的 `ctx.setTimeout` 语义一致（fiber 销毁时自动清理），但插件要的是
+   * **服务上的**这两个方法名，故单独提供。`unref()` 是关键：宿主进程的存活不应被
+   * 插件的每分钟 tick 拖住（否则 `pnpm test` / `SIGTERM` 会挂到超时）。
+   */
+  /**
+   * `timer` 服务：**必须走 `ctx.plugin(TimerService)`**，不能 `ctx.provide`。
+   *
+   * ⚠️ 第一版写 `ctx.provide("timer", { timeout, interval })` —— 插件报
+   * `Error: cannot get property "timeout" without inject`。因为 cordis 的服务挂在
+   * `ctx.<serviceName>` 上（`ctx.timer.timeout`），而插件要的是**混入**到上下文
+   * 本身的 `ctx.timeout`。混入只能由 `ctx.mixin()` 完成，那是 `Service` 构造器里
+   * 做的事（见 `timer.service.ts`）。
+   */
+  await ctx.plugin(TimerService)
+
+  // ⑦ 装载第三方 DuMate（百度搭子）provider。
+  //
+  // 这不是上游 dsh-providers-hub 的一部分（上游没有 dumate 渠道），是本机
+  // 补丁：第三方插件 `dsh-dumate-provider` 自己往 `ctx.llm` 注册
+  // `dumate` / `dumate-api` 两条路由。网关的 /v1/models 走的是
+  // `llm.listProviders()`，因此注册进来的渠道会自动出现在目录里并被路由。
+  //
+  // ⚠️ 顺序：`webServer` / `timer` 必须在 `ctx.plugin(dumateModule)` **之前**
+  // provide，否则插件那两段 `ctx.inject` 回调会停在 pending（不报错，只是永不
+  // 触发 —— 症状是「签到 / 余额 / 模型开关全都点了没反应」）。
+  let dumateFiber: any
+  let dumateModule: any
+  try {
+    // 用变量 specifier 避开 TS 对第三方 JS 包的类型解析（无 .d.ts）。
+    const spec = "dsh-dumate-provider"
+    dumateModule = await import(spec)
+    dumateFiber = await ctx.plugin(dumateModule)
+    ctx.logger?.info?.("[codearts2api] DuMate provider 已装载（dumate / dumate-api）")
+  } catch (error) {
+    // 装不上只告警：其它渠道不该被一个可选渠道拖死。
+    ctx.logger?.warn?.(`[codearts2api] DuMate provider 装载失败：${String(error)}`)
+  }
+
+  /**
+   * 重载 DuMate 插件：插件在 apply() 时把 `dumate-provider/state.json` 读进内存，
+   * 管理页改完账号必须重载才生效。dispose 会走它自己的 effect 清理（注销两条
+   * adapter 路由），再 plugin 一次即从磁盘重新读。
+   */
+  const reloadDumate = async () => {
+    if (dumateModule === undefined) return
+    try {
+      await dumateFiber?.dispose?.()
+    } catch (error) {
+      ctx.logger?.warn?.(`[codearts2api] DuMate 旧实例卸载失败：${String(error)}`)
+    }
+    dumateFiber = await ctx.plugin(dumateModule)
+  }
+
   return {
     ctx,
     home,
@@ -299,6 +395,14 @@ export async function createHost() {
     credentialsFile: join(home, CREDENTIALS_FILENAME),
     /** 插件已注册的 HTTP 路由（`path → route`）。 */
     routes: connection.routes,
+    /** 重载 DuMate 第三方 provider（账号增删改后调用）。 */
+    reloadDumate,
+    /**
+     * 第三方插件用 `webServer.register({kind:'prefix', path, handler})` 注册的
+     * 前缀 handler（`path → (req,res)`）。server.ts 把它们挂到 Express 上，
+     * 让插件的签到 / 余额 / 冷却 / 模型开关 API 直接可用。
+     */
+    pluginPrefixes,
     /** 转发一条请求给插件端点；未注册的 path 返回 undefined。 */
     handleRpc: (path, request) => connection.handle(path, request),
     /**

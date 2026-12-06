@@ -32,6 +32,8 @@ import {
 import { createCreditsCacheService } from "./modules/credits-cache/credits-cache.service.ts"
 import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
 import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
+import { createDumateController } from "./modules/dumate/dumate.controller.ts"
+import { createDumateService } from "./modules/dumate/dumate.service.ts"
 import { CARRIER_PATH, JET_HUB_ENDPOINT, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
 /** node req/res ↔ WHATWG Request/Response 适配。 */
@@ -80,6 +82,13 @@ export async function createHttpServer(host, options: any = {}) {
       return svc
     })())
   const raccoonProxyAdmin = createRaccoonProxyController({ service: raccoonProxyPool })
+  const dumateService = createDumateService({
+    home: host.home,
+    logger,
+    prefixes: host.pluginPrefixes,
+    reload: () => host.reloadDumate?.() ?? Promise.resolve(),
+  })
+  const dumateAdmin = createDumateController({ service: dumateService })
   const autoDisable502 =
     host.autoDisable502 ??
     createAutoDisable502Service({
@@ -171,7 +180,12 @@ export async function createHttpServer(host, options: any = {}) {
     },
     logger,
   })
-  const modelsService = createModelsService({ rpc: (method, payload) => adminRpc(method, payload, "models"), logger })
+  const modelsService = createModelsService({
+    rpc: (method, payload) => adminRpc(method, payload, "models"),
+    logger,
+    // DuMate 的模型开关必须写插件自己的 state.json（上游黑名单对它零作用）。
+    dumate: dumateService,
+  })
   const modelsAdmin = createModelsController({ service: modelsService })
 
   const throttle = new LoginThrottle()
@@ -257,6 +271,7 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/callers/api",
       "/admin/dashboard/api",
       "/admin/models/api",
+      "/admin/dumate/api",
       "/admin/oauth-relay",
       "/admin/raccoon-proxy/api",
     ],
@@ -270,9 +285,64 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/callers/api", adminGuard, callerAdmin.router)
   adminApi.use("/dashboard/api", adminGuard, dashboardAdmin.router)
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)
+  adminApi.use("/dumate/api", adminGuard, dumateAdmin.router)
   adminApi.use("/oauth-relay", adminGuard, oauthRelay.replayRouter)
   adminApi.use("/raccoon-proxy/api", adminGuard, raccoonProxyAdmin.router)
   app.use("/admin", adminApi)
+
+  /**
+   * 第三方插件注册的**前缀** API（当前只有 `dsh-dumate-provider` 的
+   * `/api/dumate-provider`）。
+   *
+   * ## 为什么不重写这些能力
+   *
+   * 插件把那套东西全写好了：`GET /state` 一次给出账号 + 积分 + 模型 + 冷却 +
+   * 用量，`POST /account/checkin` 领签到积分，`POST /models` 开关模型，
+   * `POST /cooldown/clear` 取消冷却，`POST /balance/refresh` 回源刷新余额。
+   * 本仓库若自己再实现一遍，协议一漂移就是两套行为。所以这里**只做转发**：
+   * 插件用 `webServer.register({kind:'prefix', path, handler})` 挂上来，
+   * 我们把它接到 Express，并套同一个 `adminGuard`。
+   *
+   * ⚠️ 鉴权**必须在这里**加：插件的 handler 自己只有一层「回环 Host +
+   * 同源」的结构性 fence（见插件 `src/fence.js`），那挡不住已经能访问本端口
+   * 的人；而管理密钥才是本服务真正的边界。
+   *
+   * ⚠️ 挂载顺序：必须在 SPA 回退与 `/admin` 之后、且用 `app.use` 的前缀形式
+   * （Express 的 `use('/api/x', fn)` 会剥掉前缀再交给 fn —— 而插件的 handler
+   * 自己按**完整** URL 取 pathname，故这里用 raw path 手动透传，不交给 Express
+   * 重写 req.url）。
+   */
+  for (const [prefix, handler] of host.pluginPrefixes ?? new Map()) {
+    app.use(prefix, adminGuard, (request, response) => {
+      /**
+       * ⚠️ **必须把前缀还回去**：Express 的 `app.use(prefix, fn)` 会**剥掉**前缀
+       * 并改写 `req.url`（交出 `/state`）。而插件的 handler 自己按**完整**
+       * pathname 解析：
+       *
+       * ```js
+       * const path = new URL(req.url).pathname.replace(/^\/api\/dumate-provider\/?/, "")
+       * const key = routeKey(req.method, path)   // → "GET_state"
+       * ```
+       *
+       * 少了这一句它会拿到 `/state` ⇒ `replace` 不命中 ⇒ key 算成 `GET_/state`
+       * ⇒ 回 `{"ok":false,"error":"unknown route GET /state"}` 且 HTTP 404。
+       * （真实踩过：`/admin/dumate/api/state` 一切正常，但插件前缀全 404，很容易
+       * 误判成「插件没注册 handler」。）
+       */
+      const original = String(request.url ?? "")
+      if (!original.startsWith(prefix)) request.url = prefix + original
+      void Promise.resolve(handler(request, response)).catch((error: any) => {
+        logger?.warn?.(`[plugin-api] ${prefix} 处理失败：${String(error?.message ?? error)}`)
+        if (!response.headersSent) {
+          response.statusCode = 500
+          response.setHeader("content-type", "application/json; charset=utf-8")
+          response.end(JSON.stringify({ ok: false, error: "plugin handler failed" }))
+        }
+      })
+    })
+    logger?.info?.(`[plugin-api] 已挂载第三方插件前缀 ${prefix}（adminGuard 保护）`)
+  }
+
   app.use("/relay", adminGuard, oauthRelay.relayRouter)
 
   const CREDITS_INVALIDATING_METHODS = new Set([

@@ -35,6 +35,9 @@ importers:
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
+      dsh-dumate-provider:
+        specifier: ^1.7.0
+        version: 1.7.0
       dsh-providers-hub:
         specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#f1ac1a8432a7460ecb0dd4d6a20f7e5d6830ebf1
         version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/f1ac1a8432a7460ecb0dd4d6a20f7e5d6830ebf1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0)
@@ -1525,6 +1528,10 @@ packages:
 
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
+
+  dsh-dumate-provider@1.7.0:
+    resolution: {integrity: sha512-z0cPXI3PYah9Mto0oX1l2lTBp0rCLYLjJrZuH/RJM5yvvLqJda92tA0aRF8Lon5seBY3p1RKnCA5cXr5zQ9d+g==}
+    engines: {dsh: '>=0.1.7-rc.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-alpha.1 <0.2.3-0', node: '>=22.0.0'}
 
   dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/f1ac1a8432a7460ecb0dd4d6a20f7e5d6830ebf1:
     resolution: {gitHosted: true, integrity: sha512-Bc1p5qDxfZz0vwrAvetGsJlOxJpy2ixf+k2wu7HddJYLFrihb8PFzYO+vdBcjwMGo96LckT+Wjw9KH1fe40ddg==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/f1ac1a8432a7460ecb0dd4d6a20f7e5d6830ebf1}
@@ -3305,6 +3312,8 @@ snapshots:
   detect-libc@2.1.2: {}
 
   dom-accessibility-api@0.5.16: {}
+
+  dsh-dumate-provider@1.7.0: {}
 
   dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/f1ac1a8432a7460ecb0dd4d6a20f7e5d6830ebf1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-commands@0.2.2-rc.1(70cead30406fe58b6b8b8640601f81fb))(@deepseek-ai/dsh-credentials@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.2-rc.1(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/schemastery@3.19.0):
     dependencies:

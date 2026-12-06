@@ -73,6 +73,21 @@ basename=`/admin`）。`web/api/upstream.tsx` 用**桩 ctx** 调上游 `apply()`
 - `src/modules/auto-disable/auto-disable-502.service.ts`：连续 HTTP 502 后自动停用账号。默认阈值
   为 1，支持 `CODEARTS2API_AUTO_DISABLE_502_THRESHOLD`（1–10）与
   `CODEARTS2API_AUTO_DISABLE_502_ENABLED=0` 开关。
+- `src/modules/dumate/`：**第三方渠道** DuMate（百度搭子）。渠道本身由 npm 包
+  `dsh-dumate-provider` 提供（上游 `dsh-providers-hub` 里没有这一家），本模块只做两件事：
+  ① 把插件的 `/api/dumate-provider` 前缀 API 接到管理端（`dumate.controller.ts`）；
+  ② 把插件 `GET /state` 折成前端直接能渲染的视图（`dumate.service.ts`，字段对齐上游
+  `AccountCard` 的「凭据 / 有效期 / 积分」）。**不复制任何协议**。
+  状态在 `<home>/dumate-provider/state.json`（插件自己维护），本模块自己的附加配置
+  （分档窗口、渠道总开关快照）在 `<home>/dumate-provider/dumate-admin.json`。
+
+  > ⚠️ 三个已踩过的坑，改这个模块前先读 `dumate.service.ts` 的注释：
+  > ① 插件的 `handler` **必须每次现取**（`options.prefixes.get(...)`），缓存成常量会在
+  > `reloadDumate()` 之后指向已 dispose 的旧实例 —— 症状是「磁盘改对了、`/state` 还是旧的」；
+  > ② 直接写 `state.json` 时插件的写盘队列会用旧内存覆盖回去，必须 `写 → reload → 再写`
+  > 并回读校验（`writeAndReload`）；
+  > ③ 插件只有 `POST /account/update`（认 `name` / `enabled`），**没有** reorder 端点 ——
+  > 顺序的唯一真相是 `state.json` 里每个账号的 `priority`。
 
 > ⚠️ `@deepseek-ai/dsh-commands` 是**故意**钉在依赖里的（`commands` 服务是空对象，几乎不 import），
 > 作用只是挡住包管理器的自动 peer 安装：DSH 基础包之间是**精确** peer，新旧混装会在 `pnpm install` 直接

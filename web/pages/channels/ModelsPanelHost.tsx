@@ -17,7 +17,26 @@ const AGGREGATE_TABS: Array<{ id: Tab; label: string }> = [
   { id: "models", label: "模型开关" },
 ]
 
+/**
+ * 找出「当前供应商那一块」——Tab 栏就插在它上面，切 Tab 也作用在它上面。
+ *
+ * ⚠️ **必须先按当前选中渠道分流**（真实缺陷）：`main.dim-jh-panel` 里同时存在
+ * 上游自己的 `section.dim-jh-accountSection`（当前选中 CodeArts 时的那一块）和
+ * 本仓库 portal 进去的 `.c2a-dumate-panel-host`。上游切换渠道是**隐藏而非卸载**，
+ * 所以两者同屏共存 —— 直接用 `.find()` 会**先命中上游那一块**，于是：
+ *
+ * - Tab 栏虽然出现了，但切到「可用模型」时被隐藏的是 CodeArts 的面板，DuMate
+ *   的面板仍然可见（两套内容叠在一起）；
+ * - `modelsHost` 显示的却是 DuMate 的模型 —— 用户看到「模型列表 + 账号卡片」
+ *   同屏，无法操作。
+ *
+ * ⇒ 选中 dumate 时只认我们自己的块；其余情况走原判据（逐字不变）。
+ */
 function directProviderSection(panel: HTMLElement): HTMLElement | null {
+  if (selectedProviderId() === "dumate") {
+    const own = panel.querySelector<HTMLElement>(":scope > .c2a-dumate-panel-host")
+    if (own !== null) return own
+  }
   return (
     (Array.from(panel.children).find(
       (child) => child.classList.contains("dim-jh-accountSection") || child.classList.contains("dim-jh-aggPanel"),
