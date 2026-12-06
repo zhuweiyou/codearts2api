@@ -162,8 +162,15 @@ test("fetchViaProxy：connectTimeoutMs 不切断 SSE 长连接，但会切断响
       }, 350)
       return
     }
+    if (req.url?.includes("/slow-header")) {
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ slowHeaderOk: true }))
+      }, 280)
+      return
+    }
     if (req.url?.includes("/hang")) {
-      // 刻意不回响应头，测试 connectTimeoutMs 生效
+      // 刻意不回响应头，测试显式 responseHeaderTimeoutMs 与 AbortSignal 生效
       return
     }
     res.writeHead(200, { "content-type": "application/json" })
@@ -184,9 +191,20 @@ test("fetchViaProxy：connectTimeoutMs 不切断 SSE 长连接，但会切断响
   assert.match(sseText, /frame-1/)
   assert.match(sseText, /frame-2/)
 
-  // 2) 响应头挂起时，connectTimeoutMs 应及时中断报错
+  // 1.5) 慢响应头（TTFB 280ms 超过 connectTimeoutMs=120ms），隧道已建连，不应被 connectTimeoutMs 误杀
+  const slowRes = await fetchViaProxy("http://xiaohuanxiong.com/slow-header", { method: "GET" }, proxy, {
+    connectTimeoutMs: 120,
+  })
+  assert.equal(slowRes.status, 200)
+  assert.deepEqual(await slowRes.json(), { slowHeaderOk: true })
+
+  // 2) 显式指定 responseHeaderTimeoutMs 时，响应头挂起应及时中断报错
   await assert.rejects(
-    () => fetchViaProxy("http://xiaohuanxiong.com/hang", { method: "GET" }, proxy, { connectTimeoutMs: 100 }),
+    () =>
+      fetchViaProxy("http://xiaohuanxiong.com/hang", { method: "GET" }, proxy, {
+        connectTimeoutMs: 100,
+        responseHeaderTimeoutMs: 100,
+      }),
     /超时/,
   )
 
@@ -445,4 +463,127 @@ test("按账号均衡分配、账号单独绑定 IP 与 IP 不可用重均衡开
   const reloadedSt = await reloaded.getStatusAsync()
   assert.equal(reloadedSt.rebalanceOnFailure, false)
   assert.deepEqual(reloadedSt.accounts.find((a) => a.accountId === "acc-1")?.boundProxyIds, [p2.id])
+})
+
+test("同一 IP 下只要有一个账号正常，其他账号报 429/502 或偶发异常时不将该 IP 判为冷却", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-raccoon-ip-health-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({
+      accounts: [
+        { id: "acc-ok", provider: "raccoon", nickname: "正常号", enabled: true, credentialRef: "OK" },
+        { id: "acc-bad", provider: "raccoon", nickname: "异常号", enabled: true, credentialRef: "BAD" },
+      ],
+    }),
+    "utf8",
+  )
+
+  let badMode: "429" | "502" | "neterr" = "429"
+  const svc = createRaccoonProxyPoolService({
+    home,
+    resolveCredential: async (ref) => JSON.stringify({ access_token: `tok-${ref}` }),
+    transport: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("authorization")
+      if (auth === "Bearer tok-OK") return new Response("{}", { status: 200 })
+      if (badMode === "429") return new Response("rate limited", { status: 429 })
+      if (badMode === "502") return new Response("bad gateway", { status: 502 })
+      throw new Error("socket hang up")
+    },
+  })
+  await svc.load()
+  const p1 = (await svc.addProxy({ url: "http://127.0.0.1:9001", name: "共享IP" })).entry
+  await svc.updateSettings({ enabled: true, strategy: "account-balanced", fallbackDirect: false })
+
+  const directFetch = (async () => new Response("direct", { status: 200 })) as typeof fetch
+
+  // 1) 正常号先通过该 IP 成功一次
+  const okRes = await svc.fetchWithPool(
+    "https://xiaohuanxiong.com/api/test",
+    { headers: { Authorization: "Bearer tok-OK" } },
+    directFetch,
+  )
+  assert.equal(okRes.status, 200)
+
+  // 2) 异常号在该 IP 上遇到 429 限流、502 失效、甚至网络异常，因为同 IP 下还有正常号，IP 必须保持健康不冷却
+  badMode = "429"
+  assert.equal(
+    (
+      await svc.fetchWithPool(
+        "https://xiaohuanxiong.com/api/test",
+        { headers: { Authorization: "Bearer tok-BAD" } },
+        directFetch,
+      )
+    ).status,
+    429,
+  )
+  assert.equal(svc.getStatus().proxies.find((p) => p.id === p1.id)?.healthy, true)
+
+  badMode = "502"
+  assert.equal(
+    (
+      await svc.fetchWithPool(
+        "https://xiaohuanxiong.com/api/test",
+        { headers: { Authorization: "Bearer tok-BAD" } },
+        directFetch,
+      )
+    ).status,
+    502,
+  )
+  assert.equal(svc.getStatus().proxies.find((p) => p.id === p1.id)?.healthy, true)
+
+  badMode = "neterr"
+  await assert.rejects(() =>
+    svc.fetchWithPool(
+      "https://xiaohuanxiong.com/api/test",
+      { headers: { Authorization: "Bearer tok-BAD" } },
+      directFetch,
+    ),
+  )
+  const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
+  assert.equal(st.healthy, true, "同 IP 下存在近期正常账号时，不应因单账号异常进入冷却")
+  assert.equal(st.cooldownLeftMs, 0)
+})
+
+test("无法归因到账号的通用代理失败仍会冷却 IP", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-raccoon-generic-health-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({
+      accounts: [{ id: "acc-ok", provider: "raccoon", nickname: "正常号", enabled: true, credentialRef: "OK" }],
+    }),
+    "utf8",
+  )
+
+  const svc = createRaccoonProxyPoolService({
+    home,
+    resolveCredential: async (ref) => JSON.stringify({ access_token: `tok-${ref}` }),
+    transport: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("authorization")
+      if (auth === "Bearer tok-OK") return new Response("{}", { status: 200 })
+      throw new Error("socket hang up")
+    },
+  })
+  await svc.load()
+  const p1 = (await svc.addProxy({ url: "http://127.0.0.1:9002", name: "共享IP" })).entry
+  await svc.updateSettings({ enabled: true, strategy: "account-balanced", fallbackDirect: false })
+
+  const directFetch = (async () => new Response("direct", { status: 200 })) as typeof fetch
+
+  // 先让该 IP 上存在一个正常账号
+  const ok = await svc.fetchWithPool(
+    "https://xiaohuanxiong.com/api/test",
+    { headers: { Authorization: "Bearer tok-OK" } },
+    directFetch,
+  )
+  assert.equal(ok.status, 200)
+
+  // 无 Authorization 的请求无法归因到具体账号；它失败时不能被其他正常账号兜底为“IP 健康”
+  await assert.rejects(() => svc.fetchWithPool("https://xiaohuanxiong.com/api/test", undefined, directFetch))
+  const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
+  assert.equal(st.healthy, false, "通用代理失败没有 accountId，不能因为该 IP 有正常账号就跳过冷却")
+  assert.ok(st.cooldownLeftMs > 0)
 })

@@ -27,8 +27,10 @@ export interface ParsedProxyUrl {
 }
 
 export interface ProxyTransportOptions {
-  /** 建立代理连接、TLS 握手及等待响应头的超时（毫秒），默认 15s。 */
+  /** 仅用于建立代理 TCP 连接、SOCKS5/CONNECT 握手与 TLS 握手的超时（毫秒），默认 15s。 */
   connectTimeoutMs?: number
+  /** 等待上游 HTTP 响应头（TTFB）的超时（毫秒）；未设置则不限制，避免模型思考超过 15s 被误杀。 */
+  responseHeaderTimeoutMs?: number
   /** 收到响应头后的读空闲超时（毫秒）；未设置则不限制，由调用方 AbortSignal 控制，避免切断 SSE 长连接。 */
   readIdleTimeoutMs?: number
 }
@@ -525,6 +527,7 @@ export async function fetchViaProxy(
   options: ProxyTransportOptions = {},
 ): Promise<Response> {
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+  const responseHeaderTimeoutMs = options.responseHeaderTimeoutMs
   const readIdleTimeoutMs = options.readIdleTimeoutMs
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
   if (signal?.aborted) throw makeAbortError(signal)
@@ -665,12 +668,31 @@ export async function fetchViaProxy(
       )
     }
 
-    // 仅在等待响应头阶段启用 connectTimeoutMs，收到响应头后在 requestCallback 内清零
-    req.setTimeout(connectTimeoutMs, () => {
-      if (responseReceived) return
-      const err = new Error(`代理连接或等待响应头超时（${connectTimeoutMs}ms）`)
-      req.destroy(err)
-    })
+    // 正向 HTTP 代理在 socket 尚未建连时也受 connectTimeoutMs 保护，建连后立刻解除
+    if (useHttpForwardProxy) {
+      req.once("socket", (socket) => {
+        if (!socket.connecting) return
+        const onConnectTimeout = () => {
+          const err = new Error(`代理连接超时（${connectTimeoutMs}ms）`)
+          req.destroy(err)
+        }
+        socket.setTimeout(connectTimeoutMs, onConnectTimeout)
+        socket.once("connect", () => {
+          socket.removeListener("timeout", onConnectTimeout)
+          socket.setTimeout(0)
+        })
+      })
+    }
+
+    // 仅当调用方显式指定 responseHeaderTimeoutMs 时才在等待响应头阶段启用超时，
+    // 避免模型长思考 / 慢首字（TTFB > 15s）被代理层误断。
+    if (responseHeaderTimeoutMs !== undefined && responseHeaderTimeoutMs > 0) {
+      req.setTimeout(responseHeaderTimeoutMs, () => {
+        if (responseReceived) return
+        const err = new Error(`等待代理响应头超时（${responseHeaderTimeoutMs}ms）`)
+        req.destroy(err)
+      })
+    }
     req.once("error", (err) => {
       signal?.removeEventListener("abort", onAbort)
       if (!responseReceived) reject(err)
