@@ -241,6 +241,37 @@ test("filterModels 摘掉无权模型，未授权时也不保留聚合路由", a
   assert.deepEqual(gate.filterModels(payload, null), payload)
 })
 
+test("带费率的展示 ID 用真实 ID 做白名单与关闭表判定", async () => {
+  const home = makeHome({
+    groups: [
+      { name: "full", allow: ["*"] },
+      { name: "basic", allow: ["codearts/*"] },
+    ],
+    disabledModels: { codearts: { "gpt-4": true } },
+  })
+  const gate = createCallerGate({ home })
+
+  const allowed = await gate.inspect(fakeRequest(FULL_KEY, '{"model":"trae/qwen4-max · x0.08"}'), CHAT, "POST")
+  assert.equal(allowed.ok, true)
+  assert.equal(allowed.model, "trae/qwen4-max")
+  if (allowed.body !== undefined) {
+    assert.deepEqual(JSON.parse(allowed.body.toString("utf8")), { model: "trae/qwen4-max" })
+  }
+
+  const blocked = await gate.inspect(fakeRequest(FULL_KEY, '{"model":"codearts/gpt-4 · x0.2"}'), CHAT, "POST")
+  assert.equal(blocked.ok, false)
+  assert.equal(blocked.error.code, "model_disabled")
+
+  const listed = gate.filterModels(
+    { data: [{ id: "codearts/gpt-4 · x0.2", canonical_id: "codearts/gpt-4" }, { id: "zcode/glm-4" }] },
+    (await gate.inspect(fakeRequest(BASIC_KEY, '{"model":"codearts/gpt-5"}'), CHAT, "POST")).entry,
+  )
+  assert.deepEqual(
+    listed.data.map((item) => item.id),
+    ["codearts/gpt-4 · x0.2"],
+  )
+})
+
 test("非模型路径与 GET 只做鉴权、不读请求体（streaming 透传）", async () => {
   const gate = createCallerGate({ home: makeHome() })
   const other = new URL("http://127.0.0.1/v1/files")

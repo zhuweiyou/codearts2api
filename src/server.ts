@@ -16,7 +16,7 @@ import { createCallersService } from "./modules/callers/callers.service.ts"
 import { createDashboardController } from "./modules/dashboard/dashboard.controller.ts"
 import { createAdminGuard } from "./http/admin-guard.ts"
 import { createAuthRouter } from "./modules/auth/login.controller.ts"
-import { readBody } from "./http/body.ts"
+import { readBody, jsonBody } from "./http/body.ts"
 import { serveFrontend } from "./modules/frontend/frontend.controller.ts"
 import { createGatewayController } from "./modules/gateway/gateway.controller.ts"
 import { providerIds, readGatewayState } from "./modules/gateway/gateway.service.ts"
@@ -24,6 +24,14 @@ import { send, sendAdmin, sendAdminJson } from "./http/security.ts"
 import { createModelsController } from "./modules/models/models.controller.ts"
 import { createModelsService } from "./modules/models/models.service.ts"
 import { createOAuthRelay } from "./modules/oauth-relay/oauth-relay.controller.ts"
+
+import { createAccountNotes } from "./modules/account-notes/account-notes.service.ts"
+import { readAccountUsageToday } from "./modules/dashboard/account-usage-today.ts"
+import {
+  captureLoginScreenshot,
+  runBrowserCookieLogin,
+  sendLoginInput,
+} from "./modules/browser-login/browser-login.service.ts"
 import {
   createAutoDisable502Service,
   createCredentialResolver,
@@ -32,6 +40,7 @@ import {
 import { createCreditsCacheService } from "./modules/credits-cache/credits-cache.service.ts"
 import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
 import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
+import { APP_VERSION } from "./generated/version.ts"
 import { CARRIER_PATH, JET_HUB_ENDPOINT, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
 /** node req/res ↔ WHATWG Request/Response 适配。 */
@@ -117,7 +126,7 @@ export async function createHttpServer(host, options: any = {}) {
     const loaded = await loadOrCreateAdminKey(host.home)
     adminKey = loaded.value
     if (loaded.generated) {
-      logger?.info?.(`[admin-auth] 已生成管理密钥（仅本次打印，之后请查看文件）：${loaded.value}`)
+      logger?.info?.("[admin-auth] 已生成管理密钥（不打印明文，请用下面的文件路径查看）")
       logger?.info?.(`[admin-auth] 密钥文件：${loaded.path}`)
     } else if (loaded.fromEnv) {
       logger?.info?.("[admin-auth] 管理密钥取自 CODEARTS2API_ADMIN_KEY 环境变量")
@@ -202,6 +211,7 @@ export async function createHttpServer(host, options: any = {}) {
       const gateway = await readGatewayState(host)
       sendAdminJson(res, 200, {
         ok: true,
+        version: APP_VERSION,
         home: host.home,
         routes: [...host.routes.keys()],
         providers: providerIds(host),
@@ -234,9 +244,10 @@ export async function createHttpServer(host, options: any = {}) {
     proxyToGateway(req, res, urlOf(req)).catch(next)
   })
 
-  // 验证码载体页（放行）
+  // 验证码载体页（需管理会话：避免未登录即可驱动上游 handler）
   app.all(
     CARRIER_PATH,
+    adminGuard,
     a(async (req, res) => {
       const outcome = await host.handleRpc(CARRIER_PATH, await toWebRequest(req, urlOf(req).href))
       if (outcome === undefined) {
@@ -267,10 +278,119 @@ export async function createHttpServer(host, options: any = {}) {
   // 调用方管理：只路由 API（/admin/callers/api）。页面由前端 SPA 提供，
   // 避免 caller-admin 里的旧独立页（PAGE_PATH=/admin/callers）抢先响应 SPA 路由。
   const adminApi = express.Router()
+  // ⚠️ jsonBody 只挂在**自有 POST 路由**上，不能 use 全局：全局会提前消费请求体，
+  // 破坏 oauth-relay 回放等读取原始 body 的路由（实测会返回 V8 原生解析错误）。
   adminApi.use("/callers/api", adminGuard, callerAdmin.router)
   adminApi.use("/dashboard/api", adminGuard, dashboardAdmin.router)
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)
   adminApi.use("/oauth-relay", adminGuard, oauthRelay.replayRouter)
+
+  // nginx auth_request 探针：仅已登录管理会话返回 200，用于保护 /admin/login-view/（noVNC）。
+  adminApi.get("/login-view-auth", adminGuard, (_request, response) => {
+    response.sendStatus(200)
+  })
+  // 账号备注（我们自己的存储，键为凭据 ref）
+  const accountNotes = createAccountNotes({ home: host.home })
+  adminApi.get("/account-notes", adminGuard, async (_request: any, response: any) => {
+    sendAdminJson(response, 200, { notes: await accountNotes.list() })
+  })
+  adminApi.post("/account-notes", adminGuard, jsonBody(), async (request: any, response: any) => {
+    const ref = String(request.body?.ref ?? "").trim()
+    const note = String(request.body?.note ?? "")
+    try {
+      sendAdminJson(response, 200, { ok: true, notes: await accountNotes.set(ref, note) })
+    } catch (error) {
+      sendAdminJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+    }
+  })
+  // 「今日已用」（本地 ledger，实时）：上游余额滞后时供展示侧并列显示。
+  adminApi.get("/account-usage-today", adminGuard, async (_request: any, response: any) => {
+    sendAdminJson(response, 200, { usage: await readAccountUsageToday(host.home) })
+  })
+  // 服务器端「浏览器一键登录」：今日（国内/国际）/ 豆包。
+  // 起 chromium 打开登录页 → 后台内嵌画面里登录 → CDP 读回 cookie → 走上游入库 RPC。
+  // 立即返回，登录在后台跑；前端轮询 /screenshot 显示画面、/status 判断完成。
+  type Realm = "today" | "todayintl" | "doubao"
+  const loginTasks = new Map<Realm, { running: boolean; ok?: boolean; message?: string; accountId?: string }>()
+  const validRealm = (value: unknown): value is Realm =>
+    value === "today" || value === "todayintl" || value === "doubao"
+
+  const finishBrowserLogin = async (realm: Realm) => {
+    const task = loginTasks.get(realm)
+    try {
+      const result = await runBrowserCookieLogin(realm, { display: process.env.DISPLAY, timeoutMs: 240_000 })
+      if (!result) {
+        if (task) Object.assign(task, { ok: false, message: "登录未完成（超时或窗口已关闭）" })
+        return
+      }
+      const value =
+        realm === "doubao"
+          ? await adminRpc(
+              "account.create",
+              { provider: "doubao", mode: "cookie", cookie: result.cookie },
+              "browser-login",
+            )
+          : await adminRpc(`${realm}.addAccount`, { cookie: result.cookie }, "browser-login")
+      const accountId = (value && (value.accountId ?? value.value?.accountId ?? value.saved?.accountId)) || undefined
+      if (task) Object.assign(task, { ok: true, message: "已建号", accountId: String(accountId ?? "") })
+    } catch (error) {
+      if (task) Object.assign(task, { ok: false, message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      if (task) task.running = false
+    }
+  }
+
+  adminApi.post("/browser-login", adminGuard, jsonBody(), (request: any, response: any) => {
+    const realm = request.body?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 必须是 today / todayintl / doubao" })
+      return
+    }
+    const existing = loginTasks.get(realm)
+    if (existing?.running) {
+      sendAdminJson(response, 200, { started: true, alreadyRunning: true })
+      return
+    }
+    loginTasks.set(realm, { running: true })
+    void finishBrowserLogin(realm)
+    sendAdminJson(response, 200, { started: true })
+  })
+
+  adminApi.get("/browser-login/status", adminGuard, (request: any, response: any) => {
+    const realm = request.query?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    sendAdminJson(response, 200, loginTasks.get(realm) ?? { running: false })
+  })
+
+  // 内嵌登录画面：截取服务器登录页当前帧（PNG base64）
+  adminApi.get("/browser-login/screenshot", adminGuard, async (request: any, response: any) => {
+    const realm = request.query?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    const data = await captureLoginScreenshot(realm)
+    sendAdminJson(response, 200, { ok: data !== undefined, image: data ?? null })
+  })
+
+  // 内嵌登录画面：转发点击/按键（扫码一般不需要；用于「同意并继续」等按钮）
+  adminApi.post("/browser-login/input", adminGuard, jsonBody(), async (request: any, response: any) => {
+    const realm = request.body?.realm
+    if (!validRealm(realm)) {
+      sendAdminJson(response, 400, { error: "realm 不合法" })
+      return
+    }
+    const input = request.body?.input
+    if (!input || (input.type !== "click" && input.type !== "key")) {
+      sendAdminJson(response, 400, { error: "input 不合法" })
+      return
+    }
+    const ok = await sendLoginInput(realm, input)
+    sendAdminJson(response, 200, { ok })
+  })
   adminApi.use("/raccoon-proxy/api", adminGuard, raccoonProxyAdmin.router)
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)

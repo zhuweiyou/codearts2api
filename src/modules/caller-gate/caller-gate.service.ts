@@ -22,6 +22,7 @@ import { join } from "node:path"
 import { Readable } from "node:stream"
 
 import { createUsageRecorder } from "./usage-recorder.service.ts"
+import { stripModelRate } from "../gateway/model-rate.ts"
 
 /** 请求体上限。与 nginx 的 client_max_body_size 32m 对齐。 */
 const BODY_CAP = 32 * 1024 * 1024
@@ -424,7 +425,9 @@ export function createCallerGate(options: any = {}) {
       }
     }
 
-    const verdict = entry.match(parsed?.model)
+    // model 非字符串（{} / null / 数字）时不做费率剥离，交给 entry.match 走正常错误分支，避免 TypeError→500。
+    const model = typeof parsed?.model === "string" ? stripModelRate(parsed.model) : undefined
+    const verdict = entry.match(model)
     if (!verdict.allowed) {
       return {
         ok: false,
@@ -442,7 +445,7 @@ export function createCallerGate(options: any = {}) {
     // 因此「关掉 = 调不了」这条产品语义只能由这一层兑现。
     // ⚠️ 放在白名单之后判定：白名单是「这个 key 能不能用」，关闭表是「这个模型
     //    在整台网关上还能不能用」，两者是叠加关系，不该混在一条错误里。
-    const disabled = await checkDisabled(parsed?.model)
+    const disabled = await checkDisabled(model)
     if (disabled.blocked) {
       return {
         ok: false,
@@ -455,7 +458,8 @@ export function createCallerGate(options: any = {}) {
       }
     }
 
-    return { ok: true, entry, body: raw, model: parsed?.model }
+    const body = model === parsed?.model ? raw : Buffer.from(JSON.stringify({ ...parsed, model }), "utf8")
+    return { ok: true, entry, body, model }
   }
 
   /** `/v1/models` 按分组过滤。只放行该 key 能真正调到的模型。 */
@@ -464,12 +468,9 @@ export function createCallerGate(options: any = {}) {
     const data = Array.isArray(payload?.data) ? payload.data : null
     if (!data) return payload
     const kept = data.filter((item) => {
-      const id = item?.id
+      const id = item?.canonical_id ?? item?.id
       if (typeof id !== "string") return false
-      if (entry.match(id).allowed) return true
-      // 聚合路由本身不列进模型的视图里会让客户端看不到「自动」选项，
-      // 但没授权又调不通，所以这里也不保留。
-      return false
+      return entry.match(stripModelRate(id)).allowed
     })
     return { ...payload, data: kept }
   }

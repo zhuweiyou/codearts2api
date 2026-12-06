@@ -57,7 +57,12 @@ export async function serveFrontend(request, response, path) {
       })
       return true
     }
-    sendAdmin(response, 200, body, { "content-type": "text/html; charset=utf-8" })
+    // index.html 必须每次校验，否则浏览器缓存旧首页 → 发布后仍跑旧版（用户看到版本号不更新）。
+    // 带 hash 的 /admin/assets/* 可长缓存，交给前端构建产物自己决定。
+    sendAdmin(response, 200, body, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache, no-store, must-revalidate",
+    })
     return true
   }
 

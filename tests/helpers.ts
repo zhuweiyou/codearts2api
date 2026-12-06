@@ -69,6 +69,7 @@ export async function startTestApp(options = {}) {
     // 闸门（callerGate）是可选旁挂层，默认不启用；需要验证「鉴权拦截发生在
     // 转发之前」的用例把它传进来。
     callerGate: options.callerGate ?? null,
+    updateService: options.updateService,
   })
   await new Promise((resolve, reject) => {
     server.once("error", reject)

@@ -1,5 +1,5 @@
 /** 网关状态与目标地址解析（服务层，供 /healthz 与 /v1 反代使用）。 */
-import { JET_HUB_PATH, rpcEnvelope } from "../../core/upstream.ts"
+import { AGGREGATE_PROVIDERS, JET_HUB_PATH, rpcEnvelope } from "../../core/upstream.ts"
 
 const TARGET_TTL_MS = 5_000
 
@@ -39,6 +39,58 @@ export function providerIds(host: any) {
     return Array.isArray(listed) ? listed.map((entry: any) => entry.id) : []
   } catch {
     return []
+  }
+}
+
+/** 只读渠道目录可见性；接口不可用时保留原始目录。 */
+export async function readModelVisibility(host: any, providers: string[]) {
+  const ids = [...new Set(providers.filter((id) => typeof id === "string" && id !== ""))]
+  if (ids.length === 0) return null
+  try {
+    const route = host.routes.get(JET_HUB_PATH)
+    if (route === undefined) return null
+    const web = await route.fetch(
+      new Request(`http://127.0.0.1${JET_HUB_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(rpcEnvelope("gateway.modelVisibility", { providers: ids }, "model-visibility")),
+      }),
+    )
+    const parsed = await web.json()
+    const visibility = parsed?.result?.value?.visibility
+    if (!Array.isArray(visibility)) return null
+    const result = new Map<string, boolean>()
+    for (const entry of visibility) {
+      if (typeof entry?.provider !== "string" || typeof entry?.visible !== "boolean") return null
+      result.set(entry.provider, entry.visible)
+    }
+    return result
+  } catch {
+    return null
+  }
+}
+
+/** 仅隐藏确认没有启用账号的渠道；未知渠道与限流不影响可见性。 */
+export function filterGatewayModels(payload: any, visibility: Map<string, boolean> | null) {
+  if (visibility === null || visibility.size === 0 || !Array.isArray(payload?.data)) return payload
+  const providerOf = (model: any) => {
+    const id = model?.id
+    if (typeof id !== "string") return undefined
+    const slash = id.indexOf("/")
+    return slash < 0 ? id : id.slice(0, slash)
+  }
+  const directVisible = payload.data.some((model: any) => {
+    const provider = providerOf(model)
+    return provider !== undefined && !AGGREGATE_PROVIDERS.has(provider) && visibility.get(provider) !== false
+  })
+  return {
+    ...payload,
+    data: payload.data.filter((model: any) => {
+      const provider = providerOf(model)
+      if (provider === undefined || provider === "") return true
+      if (AGGREGATE_PROVIDERS.has(provider)) return directVisible
+      return visibility.get(provider) !== false
+    }),
   }
 }
 
