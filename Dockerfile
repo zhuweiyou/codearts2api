@@ -14,6 +14,7 @@ RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 # 先只拷清单，让依赖层能被缓存。pnpm-workspace.yaml 里的 overrides / allowBuilds
 # 会影响解析与 prepare，必须一起进镜像。
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY scripts/fix-upstream-stream.mjs ./scripts/fix-upstream-stream.mjs
 
 # PNPM_CONFIG_MINIMUM_RELEASE_AGE=0 必须用环境变量：只有它能穿透到 pnpm 的子进程，
 # 绕过 pnpm 11 的「新包冷却期」（上游会把刚发布的 dsh-* 写进自己的 lock）。
