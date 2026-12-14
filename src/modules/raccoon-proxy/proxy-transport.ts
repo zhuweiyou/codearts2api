@@ -27,14 +27,18 @@ export interface ParsedProxyUrl {
 }
 
 export interface ProxyTransportOptions {
-  /** 建立代理连接、TLS 握手及等待响应头的超时（毫秒），默认 15s。 */
+  /** 仅用于建立代理 TCP 连接、SOCKS5/CONNECT 握手与 TLS 握手的超时（毫秒），默认 15s。 */
   connectTimeoutMs?: number
+  /** 等待上游 HTTP 响应头（TTFB）的超时（毫秒）；未设置默认 300s，显式传 0 表示不限制。 */
+  responseHeaderTimeoutMs?: number
   /** 收到响应头后的读空闲超时（毫秒）；未设置则不限制，由调用方 AbortSignal 控制，避免切断 SSE 长连接。 */
   readIdleTimeoutMs?: number
 }
 
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:", "socks5:", "socks5h:"])
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+/** 默认等待响应头的上限：足够覆盖模型长思考，又不至于让挂死的代理无限占住请求。 */
+const DEFAULT_RESPONSE_HEADER_TIMEOUT_MS = 300_000
 const STATUS_WITHOUT_BODY = new Set([101, 204, 205, 304])
 
 function defaultPortForProtocol(protocol: string): number {
@@ -525,6 +529,7 @@ export async function fetchViaProxy(
   options: ProxyTransportOptions = {},
 ): Promise<Response> {
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+  const responseHeaderTimeoutMs = options.responseHeaderTimeoutMs ?? DEFAULT_RESPONSE_HEADER_TIMEOUT_MS
   const readIdleTimeoutMs = options.readIdleTimeoutMs
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
   if (signal?.aborted) throw makeAbortError(signal)
@@ -665,12 +670,34 @@ export async function fetchViaProxy(
       )
     }
 
-    // 仅在等待响应头阶段启用 connectTimeoutMs，收到响应头后在 requestCallback 内清零
-    req.setTimeout(connectTimeoutMs, () => {
-      if (responseReceived) return
-      const err = new Error(`代理连接或等待响应头超时（${connectTimeoutMs}ms）`)
-      req.destroy(err)
-    })
+    // 正向 HTTP 代理在 socket 尚未建连时也受 connectTimeoutMs 保护，建连后立刻解除
+    if (useHttpForwardProxy) {
+      req.once("socket", (socket) => {
+        if (!socket.connecting) return
+        const onConnectTimeout = () => {
+          const err = new Error(`代理连接超时（${connectTimeoutMs}ms）`)
+          req.destroy(err)
+        }
+        const onConnected = () => {
+          socket.removeListener("timeout", onConnectTimeout)
+          socket.setTimeout(0)
+        }
+        socket.setTimeout(connectTimeoutMs, onConnectTimeout)
+        // HTTPS 代理是 TLSSocket：等 secureConnect 才代表 TLS 握手完成；
+        // 只等 "connect" 会在明文 TCP 连上后提前清掉超时，TLS 握手就失去保护。
+        socket.once((socket as { encrypted?: boolean }).encrypted === true ? "secureConnect" : "connect", onConnected)
+      })
+    }
+
+    // 仅当调用方显式指定 responseHeaderTimeoutMs 时才在等待响应头阶段启用超时，
+    // 避免模型长思考 / 慢首字（TTFB > 15s）被代理层误断。
+    if (responseHeaderTimeoutMs !== undefined && responseHeaderTimeoutMs > 0) {
+      req.setTimeout(responseHeaderTimeoutMs, () => {
+        if (responseReceived) return
+        const err = new Error(`等待代理响应头超时（${responseHeaderTimeoutMs}ms）`)
+        req.destroy(err)
+      })
+    }
     req.once("error", (err) => {
       signal?.removeEventListener("abort", onAbort)
       if (!responseReceived) reject(err)
