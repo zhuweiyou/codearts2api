@@ -13,6 +13,7 @@ import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
+import brandLogoUrl from "./assets/logo-512.png?url"
 
 type ViewId = "overview" | "channels" | "callers"
 
@@ -84,7 +85,7 @@ export default function App() {
       <header className="c2a-topbar">
         <div className="c2a-topbar-inner">
           <Link className="c2a-brand" to="/overview" aria-label="codearts2api 总览">
-            <span className="c2a-brand-mark" aria-hidden="true"></span>
+            <img className="c2a-brand-mark" src={brandLogoUrl} alt="" aria-hidden="true" />
             <span className="c2a-brand-text">codearts2api</span>
           </Link>
           <nav className="c2a-nav" id="c2a-nav" aria-label="主导航">
