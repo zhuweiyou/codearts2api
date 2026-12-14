@@ -1,5 +1,6 @@
 import { AppError } from "../../core/errors.ts"
 import type { Logger } from "../../core/types.ts"
+import { AGGREGATE_PROVIDERS } from "../../core/upstream.ts"
 
 /**
  * 供应商「可用模型」领域服务。
@@ -57,10 +58,46 @@ function summarize(models: any[], accounts: any[], now: number) {
 }
 
 function summarizeCounts(rows: any[]) {
-  const counts: any = { total: rows.length, ok: 0, partial: 0, limited: 0, off: 0, dead: 0, usable: 0 }
+  const counts: any = { total: rows.length, ok: 0, partial: 0, limited: 0, unavailable: 0, off: 0, dead: 0, usable: 0 }
   for (const r of rows) if (counts[r.state] !== undefined) counts[r.state] += 1
   counts.usable = counts.ok + counts.partial
   return counts
+}
+
+function isAllowedCandidate(candidate: any): boolean {
+  return candidate?.state === "allowed" || (candidate?.state === undefined && candidate?.rejected !== true)
+}
+
+/** 从 `aggregate.catalog` 提取每个虚拟模型及 `auto` 的参与渠道数 / 总候选渠道数（按 provider 去重）。 */
+function summarizeAggregateChannels(catalog: any): Map<string, { activeChannels: number; totalChannels: number }> {
+  const byModel = new Map<string, { activeChannels: number; totalChannels: number }>()
+  const entries = Array.isArray(catalog?.models) ? catalog.models : []
+  if (entries.length === 0) return byModel
+
+  const totalProviders = new Set<string>()
+  const activeProviders = new Set<string>()
+
+  for (const entry of entries) {
+    const key = typeof entry?.canonicalId === "string" ? entry.canonicalId : ""
+    const candidates = Array.isArray(entry?.candidates) ? entry.candidates : []
+    const modelTotalProviders = new Set<string>()
+    const modelActiveProviders = new Set<string>()
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i]
+      const rawProvider = typeof candidate?.provider === "string" ? candidate.provider : ""
+      const providerKey = rawProvider || `#${i}`
+      modelTotalProviders.add(providerKey)
+      if (rawProvider) totalProviders.add(rawProvider)
+      if (isAllowedCandidate(candidate)) {
+        modelActiveProviders.add(providerKey)
+        if (rawProvider) activeProviders.add(rawProvider)
+      }
+    }
+    if (key) byModel.set(key, { activeChannels: modelActiveProviders.size, totalChannels: modelTotalProviders.size })
+  }
+
+  byModel.set("auto", { activeChannels: activeProviders.size, totalChannels: totalProviders.size })
+  return byModel
 }
 
 export interface ModelsServiceOptions {
@@ -81,17 +118,26 @@ export function createModelsService(options: ModelsServiceOptions) {
 
   async function overview(provider: string) {
     if (!provider) throw new ModelsError(400, "provider 必填")
+    const isAggregate = AGGREGATE_PROVIDERS.has(provider)
     const value = await rpc("model.list", { provider })
     const models = Array.isArray(value?.models) ? value.models : []
     const now = Date.now()
-    const [accountsRes, statusRes] = await Promise.all([
-      rpc("account.list", { provider }).catch(() => null),
+    const [accountsRes, statusRes, aggCatalogRes] = await Promise.all([
+      isAggregate ? Promise.resolve({ accounts: [] }) : rpc("account.list", { provider }).catch(() => null),
       rpc("provider.status", { providers: [provider] }).catch(() => null),
+      provider === "aggregate" ? rpc("aggregate.catalog", {}).catch(() => null) : Promise.resolve(null),
     ])
-    const accounts = Array.isArray(accountsRes?.accounts) ? accountsRes.accounts : []
-    const rows = summarize(models, accounts, now)
+    const accounts = isAggregate ? [] : Array.isArray(accountsRes?.accounts) ? accountsRes.accounts : []
+    const channelStats = aggCatalogRes ? summarizeAggregateChannels(aggCatalogRes) : null
+    const rows = summarize(models, accounts, now).map((row) => {
+      const stats = channelStats?.get(row.id)
+      if (!stats) return row
+      const state = isAggregate && row.state === "ok" && stats.activeChannels === 0 ? "unavailable" : row.state
+      return { ...row, ...stats, state }
+    })
     return {
       provider,
+      isAggregate,
       now,
       models: rows,
       counts: summarizeCounts(rows),
@@ -100,7 +146,7 @@ export function createModelsService(options: ModelsServiceOptions) {
         nickname: String(a.nickname ?? a.id),
         enabled: a.enabled !== false,
       })),
-      accountsError: accountsRes === null ? "账号列表读取失败（限流状态不可用）" : null,
+      accountsError: !isAggregate && accountsRes === null ? "账号列表读取失败（限流状态不可用）" : null,
       providerStatus: statusRes?.statuses?.[provider] ?? null,
     }
   }

@@ -48,13 +48,14 @@ test("Tab 与面板语义匹配，并支持方向键切换", async () => {
   assert.equal(document.activeElement, models)
 })
 
-for (const [provider, sectionClass] of [
-  ["codearts", "dim-jh-accountSection"],
-  ["aggregate", "dim-jh-aggPanel"],
-]) {
-  test(`${provider}：模型搜索期间隐藏渠道设置，返回时恢复`, async () => {
+for (const [provider, sectionClass, firstTab, secondTab] of [
+  ["codearts", "dim-jh-accountSection", "账号管理", "可用模型"],
+  ["aggregate", "dim-jh-aggPanel", "轮换配置", "模型开关"],
+] as const) {
+  test(`${provider}：Tab 文案正确，且模型搜索期间隐藏渠道设置、返回时恢复`, async () => {
     const section = setup(provider, sectionClass)
-    fireEvent.click(await screen.findByRole("tab", { name: "可用模型" }))
+    assert.ok(await screen.findByRole("tab", { name: firstTab }))
+    fireEvent.click(screen.getByRole("tab", { name: secondTab }))
     await waitFor(() => assert.equal(section.style.display, "none"))
     await screen.findByRole("switch", { name: "kimi 是否启用" })
 
@@ -66,11 +67,38 @@ for (const [provider, sectionClass] of [
     await screen.findByText("没有匹配的模型")
     assert.equal(section.style.display, "none")
 
-    fireEvent.click(screen.getByRole("tab", { name: "账号管理" }))
+    fireEvent.click(screen.getByRole("tab", { name: firstTab }))
     await waitFor(() => assert.equal(section.style.display, ""))
     assert.equal(document.querySelector<HTMLElement>("[data-c2a-models]")!.style.display, "none")
   })
 }
+
+test("在普通渠道与聚合渠道之间切换时更新 Tab 文案并回到默认 Tab", async () => {
+  const prevSection = setup("codearts", "dim-jh-accountSection")
+  fireEvent.click(await screen.findByRole("tab", { name: "可用模型" }))
+  await screen.findByRole("switch", { name: "kimi 是否启用" })
+
+  const row = document.querySelector<HTMLElement>(".dim-jh-providerRow")!
+  const main = document.querySelector<HTMLElement>("main.dim-jh-panel")!
+  const aggSection = document.createElement("div")
+  aggSection.className = "dim-jh-aggPanel"
+  aggSection.textContent = "聚合配置"
+  row.setAttribute("data-provider", "aggregate")
+  main.replaceChild(aggSection, prevSection)
+
+  const rotateTab = await screen.findByRole("tab", { name: "轮换配置" })
+  assert.ok(screen.getByRole("tab", { name: "模型开关" }))
+  assert.equal(rotateTab.getAttribute("aria-selected"), "true")
+  assert.equal(screen.queryByRole("tab", { name: "账号管理" }), null)
+
+  const accountSection = document.createElement("section")
+  accountSection.className = "dim-jh-accountSection"
+  accountSection.textContent = "渠道设置"
+  row.setAttribute("data-provider", "codearts")
+  main.replaceChild(accountSection, aggSection)
+  assert.ok(await screen.findByRole("tab", { name: "账号管理" }))
+  assert.ok(screen.getByRole("tab", { name: "可用模型" }))
+})
 
 test("没有支持的渠道内容时隐藏 Tab 和模型面板", async () => {
   setup("unknown", "unknown-panel")

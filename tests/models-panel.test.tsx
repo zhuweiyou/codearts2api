@@ -284,3 +284,164 @@ test("会员页签选中后数据刷新为 0 条时自动回落到全部", async
   assert.ok(view.container.querySelector('[data-model="plain-model"]'))
   assert.equal(view.container.querySelector('[data-model="member-model"]'), null)
 })
+
+test("聚合渠道不显示无账号，改为展示参与轮换的渠道数或跨渠道兜底", async () => {
+  document.body.innerHTML = `
+    <div class="dim-jh-providerRow" data-provider="aggregate">
+      <button class="dim-jh-provider" aria-selected="true">
+        <span class="dim-jh-providerLabel"><strong>聚合 (跨渠道)</strong></span>
+      </button>
+    </div>
+  `
+  const models = [
+    {
+      id: "auto",
+      name: "Auto（聚合 · 跨渠道）",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+      activeChannels: 4,
+      totalChannels: 6,
+    },
+    {
+      id: "minimax-m4",
+      name: "minimax-m4",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+      activeChannels: 3,
+      totalChannels: 6,
+    },
+    {
+      id: "fallback-only",
+      name: "fallback-only",
+      state: "ok",
+      disabled: false,
+      enabledAccounts: 0,
+      usableAccounts: 0,
+    },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        provider: "aggregate",
+        isAggregate: true,
+        models,
+        counts: { total: 3, usable: 3, partial: 0, limited: 0, off: 0, dead: 0 },
+      }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  assert.ok(view.getByRole("heading", { name: "聚合 (跨渠道) 模型开关" }))
+  assert.equal(view.queryByText("无账号"), null)
+  assert.ok(view.container.querySelector('[data-model="auto"]')?.textContent?.includes("4/6 渠道参与"))
+  assert.ok(view.container.querySelector('[data-model="minimax-m4"]')?.textContent?.includes("3/6 渠道参与"))
+  assert.ok(view.container.querySelector('[data-model="fallback-only"]')?.textContent?.includes("跨渠道"))
+})
+
+test("普通渠道在没有启用账号时仍正常显示无账号", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        provider: "codearts",
+        isAggregate: false,
+        models: [{ id: "m1", name: "m1", state: "ok", disabled: false, enabledAccounts: 0, usableAccounts: 0 }],
+        counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
+      }),
+    })),
+  )
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  assert.ok(view.getByRole("heading", { name: "CodeArts 可用模型" }))
+  assert.ok(view.getByText("无账号"))
+})
+
+test("聚合模型无参与渠道时标为「无参与渠道」并支持筛选及刷新回落", async () => {
+  document.body.innerHTML = `
+    <div class="dim-jh-providerRow" data-provider="aggregate">
+      <button class="dim-jh-provider" aria-selected="true">
+        <span class="dim-jh-providerLabel"><strong>聚合 (跨渠道)</strong></span>
+      </button>
+    </div>
+  `
+  const firstData = {
+    provider: "aggregate",
+    isAggregate: true,
+    models: [
+      {
+        id: "m-ok",
+        name: "m-ok",
+        state: "ok",
+        disabled: false,
+        activeChannels: 1,
+        totalChannels: 2,
+      },
+      {
+        id: "m-none",
+        name: "m-none",
+        state: "unavailable",
+        disabled: false,
+        activeChannels: 0,
+        totalChannels: 2,
+      },
+    ],
+    counts: { total: 2, usable: 1, partial: 0, limited: 0, unavailable: 1, off: 0, dead: 0 },
+  }
+  const nextData = {
+    provider: "aggregate",
+    isAggregate: true,
+    models: [
+      {
+        id: "m-ok",
+        name: "m-ok",
+        state: "ok",
+        disabled: false,
+        activeChannels: 2,
+        totalChannels: 2,
+      },
+    ],
+    counts: { total: 1, usable: 1, partial: 0, limited: 0, unavailable: 0, off: 0, dead: 0 },
+  }
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => firstData })
+    .mockResolvedValueOnce({ ok: true, json: async () => nextData })
+  vi.stubGlobal("fetch", fetchMock)
+
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+
+  const noneRow = view.container.querySelector('[data-model="m-none"]')!
+  assert.equal(noneRow.getAttribute("data-state"), "unavailable")
+  assert.ok(noneRow.textContent?.includes("无参与渠道"))
+  assert.ok(noneRow.textContent?.includes("0/2 渠道参与"))
+  assert.equal(noneRow.textContent?.includes("可用"), false)
+  assert.equal(view.queryByText("无账号"), null)
+
+  fireEvent.click(view.getByRole("button", { name: /^可用 / }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="m-ok"]'))
+  assert.equal(view.container.querySelector('[data-model="m-none"]'), null)
+
+  fireEvent.click(view.getByRole("button", { name: /^无参与渠道 / }))
+  await act(async () => {})
+  assert.ok(view.container.querySelector('[data-model="m-none"]'))
+  assert.equal(view.container.querySelector('[data-model="m-ok"]'), null)
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000)
+  })
+  assert.equal(view.queryByRole("button", { name: /^无参与渠道 / }), null)
+  assert.ok(view.container.querySelector('[data-model="m-ok"]'))
+})

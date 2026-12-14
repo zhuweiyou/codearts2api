@@ -146,7 +146,8 @@
   border-radius: 50%;
   background: var(--dsw-alias-state-success-primary, #15803d);
 }
-.mrow[data-state="partial"] .dot {
+.mrow[data-state="partial"] .dot,
+.mrow[data-state="unavailable"] .dot {
   background: var(--dsw-alias-state-warn-primary, #b45309);
 }
 .mrow[data-state="limited"] .dot {
@@ -199,7 +200,8 @@
   background: rgb(21 128 61/10%);
   color: var(--dsw-alias-state-success-primary, #15803d);
 }
-.tag.partial {
+.tag.partial,
+.tag.unavailable {
   background: rgb(180 83 9/10%);
   color: var(--dsw-alias-state-warn-primary, #b45309);
 }
