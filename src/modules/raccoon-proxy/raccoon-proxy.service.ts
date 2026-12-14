@@ -53,8 +53,8 @@ export interface RaccoonProxyHealth {
   lastCheckedAt: string | null
   lastError: string | null
   lastSuccessAt: number
-  /** 记录该 IP 下各账号最近的成功/失败状态，用于「只要有正常账号就判 IP 正常」。 */
-  accountStates: Record<string, { ok: boolean; at: number }>
+  /** 记录该 IP 下各账号最近的成功/失败状态；failures 用于限制「单账号偶发异常」的豁免次数。 */
+  accountStates: Record<string, { ok: boolean; at: number; failures: number }>
 }
 
 export interface AssignedAccountRef {
@@ -123,7 +123,19 @@ const DEFAULT_PROBE_URL = "https://xiaohuanxiong.com/"
 const PROBE_TIMEOUT_MS = 10_000
 const MAX_FAILOVER_ATTEMPTS = 3
 const TOKEN_CACHE_TTL_MS = 30_000
-const ACCOUNT_HEALTH_WINDOW_MS = 10 * 60_000
+/** 「同 IP 其他账号近期成功」的有效窗口：只认最近 2 分钟，避免旧成功长期兜底一个坏 IP。 */
+const ACCOUNT_HEALTH_WINDOW_MS = 2 * 60_000
+/** 同一账号连续出现多少次传输异常后，判定为代理/链路级故障（不再享受单账号豁免）。 */
+const MAX_ACCOUNT_TRANSIENT_FAILURES = 3
+/** 明确属于代理/链路层的错误码：这些错误必须冷却 IP，不能拿其他账号的成功兜底。 */
+const PROXY_LEVEL_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ETIMEDOUT",
+])
 
 type RaccoonFetchHandler = (
   input: FetchInput,
@@ -231,6 +243,13 @@ function isAbortError(error: unknown, signal?: AbortSignal | null): boolean {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** 判断一个传输层异常是否明确来自代理/链路，而不是某个账号的上游偶发抖动。 */
+function isProxyLevelError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === "string" && PROXY_LEVEL_ERROR_CODES.has(code)) return true
+  return /代理连接超时|等待代理响应头超时|TLS 握手超时|SOCKS5|HTTP 代理 CONNECT|代理认证失败/.test(errorMessage(error))
 }
 
 function proxyLabelOf(entry: RaccoonProxyEntry): string {
@@ -884,7 +903,7 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
     h.lastError = null
     h.lastSuccessAt = ts
     if (accountId) {
-      h.accountStates[accountId] = { ok: true, at: ts }
+      h.accountStates[accountId] = { ok: true, at: ts, failures: 0 }
     }
   }
 
@@ -899,12 +918,21 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
     if (opts.latencyMs !== undefined) h.lastLatencyMs = opts.latencyMs
     h.lastCheckedAt = new Date(ts).toISOString()
     h.lastError = message
+    let accountFailures = 0
     if (opts.accountId) {
-      h.accountStates[opts.accountId] = { ok: false, at: ts }
+      accountFailures = (h.accountStates[opts.accountId]?.failures ?? 0) + 1
+      h.accountStates[opts.accountId] = { ok: false, at: ts, failures: accountFailures }
     }
-    // 只有「能明确归因到某个账号」的失败，才允许因同 IP 其他账号正常而豁免冷却；
-    // accountId 为空代表无法归因的通用代理失败，不能拿其他账号的健康状态替它兜底。
-    if (!opts.forceCooldown && opts.accountId && hasOtherHealthyAccount(h, opts.accountId, ts)) {
+    // 只有「能明确归因到某个账号」的**偶发**失败，才允许因同 IP 其他账号近期正常而豁免冷却：
+    // - accountId 为空 = 无法归因的通用代理失败，不兜底；
+    // - 代理/链路级错误由调用方以 forceCooldown 传入，不兜底；
+    // - 同一账号连续异常达到阈值后不再豁免 —— 否则一个坏 IP 会被另一个健康账号无限期掩盖。
+    if (
+      !opts.forceCooldown &&
+      opts.accountId &&
+      accountFailures < MAX_ACCOUNT_TRANSIENT_FAILURES &&
+      hasOtherHealthyAccount(h, opts.accountId, ts)
+    ) {
       h.consecutiveFailures = 0
       h.cooldownUntil = 0
       return false
@@ -1076,7 +1104,13 @@ export function createRaccoonProxyPoolService(options: RaccoonProxyPoolOptions):
       } catch (error) {
         if (isAbortError(error, init?.signal)) throw error
         const msg = errorMessage(error)
-        const cooled = recordFailure(entry.id, msg, { latencyMs: Math.max(0, now() - startedAt), accountId })
+        const cooled = recordFailure(entry.id, msg, {
+          latencyMs: Math.max(0, now() - startedAt),
+          accountId,
+          // 传输层/代理链路错误即使带有 accountId 也不能归因到账号，必须冷却 IP；
+          // 只有普通的上游连接抖动才允许走「同 IP 其他账号近期正常」的偶发豁免。
+          forceCooldown: isProxyLevelError(error),
+        })
         if (cooled) {
           options.logger?.warn?.(
             `[raccoon-proxy] 代理 ${maskProxyUrl(entry.url)} 请求失败，已冷却 ${Math.round(config.cooldownMs / 1000)}s：${msg}`,

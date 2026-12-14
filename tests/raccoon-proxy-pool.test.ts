@@ -506,7 +506,8 @@ test("同一 IP 下只要有一个账号正常，其他账号报 429/502 或偶�
   )
   assert.equal(okRes.status, 200)
 
-  // 2) 异常号在该 IP 上遇到 429 限流、502 失效、甚至网络异常，因为同 IP 下还有正常号，IP 必须保持健康不冷却
+  // 2) 异常号在该 IP 上遇到 429 限流、502 失效、以及**偶发**网络异常（未达连续 3 次阈值）时，
+  //    因为同 IP 下还有近期正常号，IP 必须保持健康不冷却
   badMode = "429"
   assert.equal(
     (
@@ -542,7 +543,7 @@ test("同一 IP 下只要有一个账号正常，其他账号报 429/502 或偶�
     ),
   )
   const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
-  assert.equal(st.healthy, true, "同 IP 下存在近期正常账号时，不应因单账号异常进入冷却")
+  assert.equal(st.healthy, true, "同 IP 下存在近期正常账号时，不应因单账号偶发异常进入冷却")
   assert.equal(st.cooldownLeftMs, 0)
 })
 
@@ -586,4 +587,147 @@ test("无法归因到账号的通用代理失败仍会冷却 IP", async (t) => {
   const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
   assert.equal(st.healthy, false, "通用代理失败没有 accountId，不能因为该 IP 有正常账号就跳过冷却")
   assert.ok(st.cooldownLeftMs > 0)
+})
+
+test("代理/链路级错误（ECONNREFUSED）即使同 IP 有其他正常账号也冷却 IP", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-raccoon-proxy-level-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({
+      accounts: [
+        { id: "acc-ok", provider: "raccoon", nickname: "正常号", enabled: true, credentialRef: "OK" },
+        { id: "acc-bad", provider: "raccoon", nickname: "异常号", enabled: true, credentialRef: "BAD" },
+      ],
+    }),
+    "utf8",
+  )
+
+  const svc = createRaccoonProxyPoolService({
+    home,
+    resolveCredential: async (ref) => JSON.stringify({ access_token: `tok-${ref}` }),
+    transport: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("authorization")
+      if (auth === "Bearer tok-OK") return new Response("{}", { status: 200 })
+      // 明确是链路级错误：不允许被同 IP 其他正常账号豁免
+      throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:9003"), { code: "ECONNREFUSED" })
+    },
+  })
+  await svc.load()
+  const p1 = (await svc.addProxy({ url: "http://127.0.0.1:9003", name: "共享IP" })).entry
+  await svc.updateSettings({ enabled: true, strategy: "account-balanced", fallbackDirect: false })
+  const directFetch = (async () => new Response("direct", { status: 200 })) as typeof fetch
+
+  const ok = await svc.fetchWithPool(
+    "https://xiaohuanxiong.com/api/test",
+    { headers: { Authorization: "Bearer tok-OK" } },
+    directFetch,
+  )
+  assert.equal(ok.status, 200)
+
+  await assert.rejects(() =>
+    svc.fetchWithPool(
+      "https://xiaohuanxiong.com/api/test",
+      { headers: { Authorization: "Bearer tok-BAD" } },
+      directFetch,
+    ),
+  )
+  const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
+  assert.equal(st.healthy, false, "代理链路级错误必须冷却 IP，不能被其他账号的成功掩盖")
+  assert.ok(st.cooldownLeftMs > 0)
+})
+
+test("单账号偶发异常前两次豁免，连续第 3 次即冷却 IP", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-raccoon-transient-limit-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({
+      accounts: [
+        { id: "acc-ok", provider: "raccoon", nickname: "正常号", enabled: true, credentialRef: "OK" },
+        { id: "acc-bad", provider: "raccoon", nickname: "异常号", enabled: true, credentialRef: "BAD" },
+      ],
+    }),
+    "utf8",
+  )
+
+  const svc = createRaccoonProxyPoolService({
+    home,
+    resolveCredential: async (ref) => JSON.stringify({ access_token: `tok-${ref}` }),
+    transport: async (_input, init) => {
+      const auth = new Headers(init?.headers).get("authorization")
+      if (auth === "Bearer tok-OK") return new Response("{}", { status: 200 })
+      throw new Error("socket hang up")
+    },
+  })
+  await svc.load()
+  const p1 = (await svc.addProxy({ url: "http://127.0.0.1:9004", name: "共享IP" })).entry
+  await svc.updateSettings({ enabled: true, strategy: "account-balanced", fallbackDirect: false })
+  const directFetch = (async () => new Response("direct", { status: 200 })) as typeof fetch
+
+  const ok = await svc.fetchWithPool(
+    "https://xiaohuanxiong.com/api/test",
+    { headers: { Authorization: "Bearer tok-OK" } },
+    directFetch,
+  )
+  assert.equal(ok.status, 200)
+
+  const badCall = () =>
+    svc.fetchWithPool(
+      "https://xiaohuanxiong.com/api/test",
+      { headers: { Authorization: "Bearer tok-BAD" } },
+      directFetch,
+    )
+
+  // 前两次属于「单账号偶发异常」，同 IP 有近期成功账号，暂时不冷却
+  await assert.rejects(badCall)
+  assert.equal(svc.getStatus().proxies.find((p) => p.id === p1.id)?.healthy, true)
+  await assert.rejects(badCall)
+  assert.equal(svc.getStatus().proxies.find((p) => p.id === p1.id)?.healthy, true)
+
+  // 第三次达到阈值：不再豁免，必须冷却，避免坏 IP 被另一个健康账号无限期掩盖
+  await assert.rejects(badCall)
+  const st = svc.getStatus().proxies.find((p) => p.id === p1.id)!
+  assert.equal(st.healthy, false, "同一账号连续异常达到阈值后应冷却 IP")
+  assert.ok(st.cooldownLeftMs > 0)
+})
+
+test("停用账号不占用代理负载名额，但仍出现在账号视图里", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "c2a-raccoon-disabled-load-"))
+  t.onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  mkdirSync(join(home, "jet-hub"), { recursive: true })
+  writeFileSync(
+    join(home, "jet-hub", "state.json"),
+    JSON.stringify({
+      accounts: [
+        { id: "acc-on", provider: "raccoon", nickname: "启用号", enabled: true, credentialRef: "ON" },
+        { id: "acc-off", provider: "raccoon", nickname: "停用号", enabled: false, credentialRef: "OFF" },
+      ],
+    }),
+    "utf8",
+  )
+
+  const svc = createRaccoonProxyPoolService({ home, resolveCredential: async () => JSON.stringify({}) })
+  await svc.load()
+  await svc.addProxy({ url: "http://127.0.0.1:9005", name: "共享IP" })
+  await svc.updateSettings({ enabled: true, strategy: "account-balanced" })
+  const status = await svc.getStatusAsync()
+  const proxy = status.proxies[0]
+  assert.equal(
+    proxy.assignedAccounts.some((a) => a.accountId === "acc-off"),
+    false,
+    "停用账号不应占用代理负载名额",
+  )
+  assert.equal(
+    proxy.assignedAccounts.some((a) => a.accountId === "acc-on"),
+    true,
+    "启用账号仍应出现在负载分配里",
+  )
+  assert.equal(
+    status.accounts.some((a) => a.accountId === "acc-off"),
+    true,
+    "停用账号仍应出现在账号视图里（便于界面展示）",
+  )
 })

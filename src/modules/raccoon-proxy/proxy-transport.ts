@@ -29,7 +29,7 @@ export interface ParsedProxyUrl {
 export interface ProxyTransportOptions {
   /** 仅用于建立代理 TCP 连接、SOCKS5/CONNECT 握手与 TLS 握手的超时（毫秒），默认 15s。 */
   connectTimeoutMs?: number
-  /** 等待上游 HTTP 响应头（TTFB）的超时（毫秒）；未设置则不限制，避免模型思考超过 15s 被误杀。 */
+  /** 等待上游 HTTP 响应头（TTFB）的超时（毫秒）；未设置默认 300s，显式传 0 表示不限制。 */
   responseHeaderTimeoutMs?: number
   /** 收到响应头后的读空闲超时（毫秒）；未设置则不限制，由调用方 AbortSignal 控制，避免切断 SSE 长连接。 */
   readIdleTimeoutMs?: number
@@ -37,6 +37,8 @@ export interface ProxyTransportOptions {
 
 const SUPPORTED_PROTOCOLS = new Set(["http:", "https:", "socks5:", "socks5h:"])
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+/** 默认等待响应头的上限：足够覆盖模型长思考，又不至于让挂死的代理无限占住请求。 */
+const DEFAULT_RESPONSE_HEADER_TIMEOUT_MS = 300_000
 const STATUS_WITHOUT_BODY = new Set([101, 204, 205, 304])
 
 function defaultPortForProtocol(protocol: string): number {
@@ -527,7 +529,7 @@ export async function fetchViaProxy(
   options: ProxyTransportOptions = {},
 ): Promise<Response> {
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
-  const responseHeaderTimeoutMs = options.responseHeaderTimeoutMs
+  const responseHeaderTimeoutMs = options.responseHeaderTimeoutMs ?? DEFAULT_RESPONSE_HEADER_TIMEOUT_MS
   const readIdleTimeoutMs = options.readIdleTimeoutMs
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
   if (signal?.aborted) throw makeAbortError(signal)
@@ -676,11 +678,14 @@ export async function fetchViaProxy(
           const err = new Error(`代理连接超时（${connectTimeoutMs}ms）`)
           req.destroy(err)
         }
-        socket.setTimeout(connectTimeoutMs, onConnectTimeout)
-        socket.once("connect", () => {
+        const onConnected = () => {
           socket.removeListener("timeout", onConnectTimeout)
           socket.setTimeout(0)
-        })
+        }
+        socket.setTimeout(connectTimeoutMs, onConnectTimeout)
+        // HTTPS 代理是 TLSSocket：等 secureConnect 才代表 TLS 握手完成；
+        // 只等 "connect" 会在明文 TCP 连上后提前清掉超时，TLS 握手就失去保护。
+        socket.once((socket as { encrypted?: boolean }).encrypted === true ? "secureConnect" : "connect", onConnected)
       })
     }
 
