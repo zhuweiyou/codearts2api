@@ -25,13 +25,13 @@
     "format:check": "vp fmt --check ."
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-attachment": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-attachment-local": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-commands": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-credentials-local": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-credentials-local": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
     "cookie-parser": "^1.4.7",
     "dsh-providers-hub": "git+https://github.com/iJetLi/dsh-providers-hub.git#d0a857f96a4f381ea2dad66552ed1dd57c1f6b07",
     "express": "^5.3.0"
@@ -52,7 +52,7 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.18.5",
     "typescript": "^7.0.2",
-    "vite-plus": "1.6.0",
+    "vite-plus": "1.10.0",
     "zustand": "^5.1.0"
   }
 }
