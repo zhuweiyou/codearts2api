@@ -36,8 +36,8 @@ importers:
         specifier: ^1.4.7
         version: 1.4.7
       dsh-providers-hub:
-        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#d0a857f96a4f381ea2dad66552ed1dd57c1f6b07
-        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/d0a857f96a4f381ea2dad66552ed1dd57c1f6b07(a2205c64a6724d788d68f2ac96592633)
+        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#6ce48c0c35c22b7409e9b4bc1fe97a5d1273e642
+        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/6ce48c0c35c22b7409e9b4bc1fe97a5d1273e642(a2205c64a6724d788d68f2ac96592633)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -125,9 +125,6 @@ packages:
 
   '@deepseek-ai/cosmokit@1.10.0':
     resolution: {integrity: sha512-VsMEVAWWunVrksLYkVQAsfi/HXRswXaxzW3uP2ChLbTE6KWWXC9TbLYab3mYH2Mjrt10eIpN/+8HjhK22FQ8EQ==}
-
-  '@deepseek-ai/cosmokit@1.9.0':
-    resolution: {integrity: sha512-5O1S53mZiJyZYcvxxD0Qv1EY7qFPSxbGyD8CbVK6gw7W9FvcXZj2YIX1ZkOqyQQ3Xt2rFkZDHJv0+V3Zmmp8CA==}
 
   '@deepseek-ai/dsh-agent@0.3.0-rc.1':
     resolution: {integrity: sha512-LN56p1/3AI9RY+iaQkkr2BtqcPwGzuycrV8MClq1BK811+/J5N71KWl5bjR08ogXYGnyihQj0c3sK6kLZUsN4g==}
@@ -1527,8 +1524,8 @@ packages:
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/d0a857f96a4f381ea2dad66552ed1dd57c1f6b07:
-    resolution: {gitHosted: true, integrity: sha512-Ao+mi69MgbH3i/e/IkZSahijSX3e3eZ4lRzDdtdkNkuThCF8cLYDwetaJvWXW8IPWtynqDN0VtqA0MCKAk4WNQ==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/d0a857f96a4f381ea2dad66552ed1dd57c1f6b07}
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/6ce48c0c35c22b7409e9b4bc1fe97a5d1273e642:
+    resolution: {gitHosted: true, integrity: sha512-SjdFDMLlbdeQcQhu5hb2OfXWwMHyppQ26b1Ha68Bql/v0WgzSmL7heFA5seWlbircqRKH3GpWGtRAMOPzwZL9w==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/6ce48c0c35c22b7409e9b4bc1fe97a5d1273e642}
     version: 0.3.0-rc.2
     engines: {node: ^22.19.0 || >=24.0.0}
     peerDependencies:
@@ -2325,8 +2322,6 @@ snapshots:
       '@standard-schema/spec': 1.1.0
 
   '@deepseek-ai/cosmokit@1.10.0': {}
-
-  '@deepseek-ai/cosmokit@1.9.0': {}
 
   '@deepseek-ai/dsh-agent@0.3.0-rc.1(2a848f967c23b68e5528daa88d9e8704)':
     dependencies:
@@ -3326,10 +3321,10 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/d0a857f96a4f381ea2dad66552ed1dd57c1f6b07(a2205c64a6724d788d68f2ac96592633):
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/6ce48c0c35c22b7409e9b4bc1fe97a5d1273e642(a2205c64a6724d788d68f2ac96592633):
     dependencies:
       '@deepseek-ai/cordis': 4.2.0
-      '@deepseek-ai/cosmokit': 1.9.0
+      '@deepseek-ai/cosmokit': 1.10.0
       '@deepseek-ai/dsh-commands': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.3.0-rc.1(2a848f967c23b68e5528daa88d9e8704))(@deepseek-ai/dsh-attachment@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-scope@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-session@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/dsh-typert-protocol@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))
       '@deepseek-ai/dsh-credentials': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-launch-environment@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))
       '@deepseek-ai/dsh-llm': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))
