@@ -196,6 +196,9 @@ channels:
 登录 `/admin` → 页头「网关」按钮 → 拿实际地址、API Key 与模型清单。客户端把 `base_url`
 指向网关、`api_key` 填网关 Key。模型 ID 形如 `provider/模型名`（如
 `codearts/deepseek-v4.1-flash`），**必须带渠道前缀**，可用模型以 `GET /v1/models` 为准。
+当上游插件提供 `resolveGatewayModelId` 时，反代和直连均优先精确匹配渠道和模型名，再忽略大小写查找唯一匹配项。
+例如 `Aggregate/Qwen4-Max` 可匹配 `aggregate/qwen4-max`。分组授权、转发和用量记录使用目录原名。
+存在多个匹配项时请按目录原样填写。未列出的模型名仍交由上游解析。旧版插件保留原有匹配方式。
 支持 SSE 流式与 base64 内联图片输入。
 
 ### 聚合路由

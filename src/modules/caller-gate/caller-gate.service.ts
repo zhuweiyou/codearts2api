@@ -424,6 +424,26 @@ export function createCallerGate(options: any = {}) {
       }
     }
 
+    if (options.resolveModelId && typeof parsed?.model === "string") {
+      const disabled = (await loadDisabledState()).disabled
+      const model = await options.resolveModelId(parsed.model, disabled)
+      if (model === null) {
+        return {
+          ok: false,
+          status: 400,
+          error: {
+            message: "模型 ID 有多个大小写匹配项，请按 /v1/models 中的完整拼写指定。",
+            type: "invalid_request_error",
+            code: "ambiguous_model",
+          },
+        }
+      }
+      if (model !== parsed.model) {
+        parsed.model = model
+        raw = Buffer.from(JSON.stringify(parsed))
+      }
+    }
+
     const verdict = entry.match(parsed?.model)
     if (!verdict.allowed) {
       return {

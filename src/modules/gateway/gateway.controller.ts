@@ -46,6 +46,7 @@ export function createGatewayController({ host, callerGate, logger, upstreamTime
         gateEntry = verdict.entry ?? null
         gateModel = verdict.model
         gateBody = verdict.body
+        if (gateBody !== undefined) headers.delete("content-length")
         const upstreamKey = await callerGate.upstreamKey()
         if (upstreamKey) headers.set("authorization", `Bearer ${upstreamKey}`)
         if (gateEntry?.id) headers.set("x-caller-id", String(gateEntry.id))
