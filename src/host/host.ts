@@ -289,6 +289,12 @@ export async function createHost() {
   ctx.logger?.info?.(`[codearts2api] 上游契约核对通过：${[...connection.routes.keys()].join(", ")}`)
 
   // 兼容尚未导出解析器的插件版本。鉴权和直连网关必须使用同一套大小写匹配规则。
+  //
+  // ⚠️ 上游的第三个参数是**回调** `(provider) => ReadonlySet<string> | undefined`，不是 Map：
+  //    渠道 id 是它内部 `matchId` 归一之后才确定的（`DEMO` ⇒ `demo`），Map 形式要求调用方
+  //    先知道归一后的键，天然接不上；而且黑名单是活的，快照会过期。我们这边的 Map 以归一
+  //    后的 provider 为键，包一层回调即可对上（上游 `ba1c134` 起导出该函数，签名比早期
+  //    预埋的 Map 形态晚一步，不要改回直接传 Map —— tsc 会当场报 TS2345）。
   const resolveId = Reflect.get(plugin, "resolveGatewayModelId")
   // ctx.get("llm") 每次返回新的 traceable Proxy，会让 resolveGatewayModelId 的 WeakMap 缓存永远不命中。
   // 在 createHost 时取一次固定引用并复用（同一个对象身份才能命中按身份建键的目录缓存）。
@@ -298,7 +304,8 @@ export async function createHost() {
     home,
     resolveModelId:
       typeof resolveId === "function"
-        ? (id: string, hidden: ReadonlyMap<string, ReadonlySet<string>>) => resolveId(llm, id, hidden)
+        ? (id: string, hidden: ReadonlyMap<string, ReadonlySet<string>>) =>
+            resolveId(llm, id, (provider: string) => hidden.get(provider))
         : undefined,
     /** HTTP 502 自动禁用账号服务。 */
     autoDisable502,

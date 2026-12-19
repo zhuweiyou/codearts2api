@@ -9,7 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && rm -rf /var/lib/apt/lists/*
 
 # 显式钉 pnpm 版本：corepack 的默认版本会随 Node 镜像漂移，构建不可复现
-RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
+# ⚠️ 版本与 package.json 的 packageManager、三个 workflow 的 pnpm/action-setup 保持一致
+#    （三处必须同为 11.29.1）：pnpm 12 重写 pnpm-lock.yaml 的 peer 解析结果，pnpm 11
+#    读它跑 --frozen-lockfile 会直接失败，所以「谁生成 lock」必须和「谁安装 lock」同版本。
+RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
 
 # 先只拷清单，让依赖层能被缓存。pnpm-workspace.yaml 里的 overrides / allowBuilds
 # 会影响解析与 prepare，必须一起进镜像。

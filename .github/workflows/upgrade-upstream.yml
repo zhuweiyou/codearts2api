@@ -67,14 +67,26 @@ jobs:
           # （这是 checkout 的默认行为，这里写出来是为了让人一眼看到推送凭据从哪来。）
           persist-credentials: true
 
+      - name: Setup Node
+        # ⚠️ **必须显式钉 Node 版本**：ubuntu-24.04 runner 自带 Node 22，低于
+        #    package.json 的 engines（^24.11.0 || >=26.0.0），每次 pnpm 调用都会刷
+        #    `[WARN] Unsupported engine: wanted {...} (current: {"node":"v22.x"})`。
+        #    现在只是噪音，但上游一旦用上 Node 24+ 的 API 就会「CI 挂、本机（v26）不挂」。
+        #    钉 24.11.0 = engines 下界，最严格；与 Dockerfile 的 node:24-slim 同一条线。
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.0"
+
       - name: Setup pnpm
         # 上游的 `prepare` 脚本要跑 `pnpm build:all`，没有 pnpm 会装不上。
         #
         # ⚠️ **v6**：同样已切到 Node 24 runtime。v6 支持 pnpm v12，但仍可用 `version`
-        #    显式钉版本 —— 这里仍钉 11，与 Dockerfile 里一致，保证两条路径装到同一个 pnpm。
+        #    显式钉版本 —— 这里钉 **11.29.1**，与 package.json 的 packageManager、Dockerfile
+        #    完全一致。只写 `11` 会随 11.x 发布漂移，而 pnpm 大版本差异会重写 pnpm-lock.yaml
+        #    的 peer 解析结果（12 生成、11 读 ⇒ --frozen-lockfile 失败），所以版本必须钉死。
         uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: "11.29.1"
 
       - name: Install dependencies
         # `PNPM_CONFIG_MINIMUM_RELEASE_AGE=0` 在上面的 **job 级 env** 里设置
