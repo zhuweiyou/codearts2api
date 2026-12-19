@@ -537,3 +537,63 @@ test("同日重置只显示时分，目录读取失败不误报会员限制，�
   assert.ok(view.container.querySelector('[data-model="some"]'))
   assert.equal(view.container.querySelectorAll("[data-model]").length, 1)
 })
+
+test("↻ 单独请求强制刷新，轮询不能取消它，完成后恢复普通 GET", async () => {
+  let done!: (value: Response) => void
+  const pending = new Promise<Response>((resolve) => {
+    done = resolve
+  })
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method === "POST" ? pending : response("before"),
+  )
+  vi.stubGlobal("fetch", fetcher)
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  const button = view.getByTitle("刷新") as HTMLButtonElement
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expectPending()
+  function expectPending() {
+    assert.equal(button.disabled, true)
+    assert.equal(fetcher.mock.calls.length, 2)
+    assert.equal(fetcher.mock.calls[1][0], "/admin/models/api/codearts/refresh")
+    assert.equal(fetcher.mock.calls[1][1]?.signal?.aborted, false)
+  }
+  await act(async () => {
+    vi.advanceTimersByTime(30000)
+  })
+  expectPending()
+  await act(async () => {
+    done(response("after"))
+  })
+  assert.ok(view.getByText(/当前渠道或网关版本/))
+  assert.ok(view.container.querySelector('[data-model="after"]'))
+  assert.equal(button.disabled, false)
+  await act(async () => {
+    vi.advanceTimersByTime(30000)
+  })
+  assert.equal(fetcher.mock.calls[2][0], "/admin/models/api/codearts")
+  assert.equal(fetcher.mock.calls[2][1]?.method, undefined)
+})
+
+test("手动刷新失败保留模型和开关，允许重试", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(response("existing"))
+    .mockRejectedValueOnce(new Error("网络故障"))
+    .mockResolvedValueOnce(response("new"))
+  vi.stubGlobal("fetch", fetcher)
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  const button = view.getByTitle("刷新")
+  await act(async () => {
+    fireEvent.click(button)
+  })
+  assert.match(view.getByRole("alert").textContent ?? "", /网络故障/)
+  assert.ok(view.container.querySelector('[data-model="existing"]'))
+  await act(async () => {
+    fireEvent.click(button)
+  })
+  assert.equal(view.queryByRole("alert"), null)
+  assert.ok(view.container.querySelector('[data-model="new"]'))
+})

@@ -60,6 +60,11 @@ export function createModelsController({ service }: { service: ModelsService }) 
     sendJson(response, 200, await service.status(providers))
   })
 
+  // 仅显式刷新触发远端重查，普通读取与轮询保持原路径。
+  router.post("/:provider/refresh", async (request, response) => {
+    sendJson(response, 200, await service.overview(request.params.provider, true))
+  })
+
   router.get("/:provider", async (request, response) => {
     const provider = request.params.provider
     sendJson(

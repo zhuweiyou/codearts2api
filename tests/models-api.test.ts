@@ -310,3 +310,34 @@ test("混合限制在全部和部分受限时使用同一时间规则，目录�
     assert.equal(counts.usable, partial ? 6 : 1)
   }
 })
+
+test("只有手动刷新请求重拉目录，旧版上游降级为读取列表", async () => {
+  const calls: any[] = []
+  const service = createModelsService({
+    rpc: async (method, payload) => {
+      if (method !== "model.list") return {}
+      calls.push(payload)
+      return {
+        models: [{ id: "m" }],
+        ...(payload?.force && payload.provider === "trae" ? { refreshMode: "catalog" } : {}),
+      }
+    },
+  })
+  assert.equal("refreshMode" in (await service.overview("trae")), false)
+  assert.equal((await service.overview("trae", true)).refreshMode, "catalog")
+  assert.equal((await service.overview("today", true)).refreshMode, "list")
+  assert.deepEqual(calls, [{ provider: "trae" }, { provider: "trae", force: true }, { provider: "today", force: true }])
+})
+
+test("手动刷新通过受保护的 POST 端点返回完整状态", async (t) => {
+  const app = await startTestApp()
+  t.onTestFinished(() => app.close())
+  const path = `${app.origin}/admin/models/api/opencode/refresh`
+  assert.equal((await fetch(path, { method: "POST" })).status, 401)
+  const res = await fetch(path, { method: "POST", headers: { authorization: `Bearer ${app.adminKey}` } })
+  assert.equal(res.status, 200)
+  const body = await res.json()
+  assert.equal(body.provider, "opencode")
+  assert.ok(Array.isArray(body.models))
+  assert.equal(body.refreshMode, "list")
+})

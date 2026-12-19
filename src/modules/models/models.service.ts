@@ -152,10 +152,10 @@ export function createModelsService(options: ModelsServiceOptions) {
     return { provider, models: Array.isArray(value?.models) ? value.models : [] }
   }
 
-  async function overview(provider: string) {
+  async function overview(provider: string, force = false) {
     if (!provider) throw new ModelsError(400, "provider 必填")
     const isAggregate = AGGREGATE_PROVIDERS.has(provider)
-    const value = await rpc("model.list", { provider })
+    const value = await rpc("model.list", force ? { provider, force: true } : { provider })
     const models = Array.isArray(value?.models) ? value.models : []
     const now = Date.now()
     const [accountsRes, statusRes, aggCatalogRes] = await Promise.all([
@@ -174,6 +174,7 @@ export function createModelsService(options: ModelsServiceOptions) {
     return {
       provider,
       isAggregate,
+      ...(force ? { refreshMode: value?.refreshMode ?? "list" } : {}),
       now,
       models: rows,
       counts: summarizeCounts(rows),
