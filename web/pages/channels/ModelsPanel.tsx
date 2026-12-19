@@ -31,7 +31,13 @@ function stateText(m: any): string {
   if (m.state === "off") return "已关闭"
   if (m.state === "unavailable") return "无参与渠道"
   if (m.state === "limited") return "全部限流"
-  if (m.state === "partial") return "部分限流"
+  if (m.restriction === "catalog-failed") return m.state === "partial" ? "部分目录读取失败" : "目录读取失败"
+  if (m.state === "restricted") {
+    if (m.restriction === "quota") return "额度耗尽"
+    if (m.restriction === "membership") return "会员专享"
+    return "暂不可用"
+  }
+  if (m.state === "partial") return m.restriction ? "部分受限" : "部分限流"
   return "可用"
 }
 /**
@@ -63,6 +69,8 @@ const PLAN_UPGRADE_RE = /(?:Lite|Pro\+?|Ultra|Express)/i
 const UPGRADE_UNLOCK_RE = /升级[^。；\n]{0,10}解锁/
 /** 会员 / 订阅专用模型的原因文案；`null` = 未识别为会员专用。 */
 function memberHintOf(m: any): string | null {
+  if (m.restriction === "membership") return m.description || "该模型需要会员或订阅权限"
+  if (m.restriction) return null
   const description = typeof m?.description === "string" ? m.description : ""
   for (const line of description.split(/\r?\n/)) {
     const text = line.trim()
@@ -114,7 +122,8 @@ function visibleModels(data: any, q: string, filter: string): any[] {
     }
     if (filter === "usable") return m.state === "ok" || m.state === "partial"
     if (filter === "unavailable") return m.state === "unavailable"
-    if (filter === "limited") return m.state === "limited" || m.state === "partial"
+    if (filter === "restricted") return m.state === "restricted" || (m.state === "partial" && !!m.restriction)
+    if (filter === "limited") return m.state === "limited" || (m.state === "partial" && !m.restriction)
     if (filter === "member") return memberHintOf(m) !== null
     if (filter === "off") return m.state === "off" || m.state === "dead"
     return true
@@ -144,6 +153,8 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
     off: 0,
     dead: 0,
   }
+  const partialLimited = counts.partialLimited ?? counts.partial
+  const restrictedCount = (counts.restricted ?? 0) + (counts.partialRestricted ?? 0)
   const unavailableCount = typeof counts.unavailable === "number" ? counts.unavailable : 0
 
   useEffect(() => {
@@ -198,10 +209,14 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   }, [provider?.id, active])
 
   useEffect(() => {
-    if ((filter === "member" && memberCount === 0) || (filter === "unavailable" && unavailableCount === 0)) {
+    if (
+      (filter === "restricted" && !restrictedCount) ||
+      (filter === "member" && memberCount === 0) ||
+      (filter === "unavailable" && unavailableCount === 0)
+    ) {
       setFilter("all")
     }
-  }, [filter, memberCount, unavailableCount])
+  }, [filter, memberCount, unavailableCount, restrictedCount])
 
   if (!provider) return null
 
@@ -231,7 +246,8 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   const tabs: { id: string; label: string; n: number }[] = [
     { id: "usable", label: "可用", n: counts.usable },
     ...(unavailableCount > 0 ? [{ id: "unavailable", label: "无参与渠道", n: unavailableCount }] : []),
-    { id: "limited", label: "限流", n: counts.limited + counts.partial },
+    ...(restrictedCount ? [{ id: "restricted", label: "受限", n: restrictedCount }] : []),
+    { id: "limited", label: "限流", n: counts.limited + partialLimited },
     ...(memberCount > 0 ? [{ id: "member", label: "会员专享", n: memberCount }] : []),
     { id: "off", label: "已关闭", n: counts.off + counts.dead },
     { id: "all", label: "全部", n: counts.total },
@@ -289,8 +305,13 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
               </span>
             ) : null}
             <span className={styles.warn}>
-              部分限流 <b>{counts.partial}</b>
+              部分限流 <b>{partialLimited}</b>
             </span>
+            {restrictedCount > 0 && (
+              <span className={styles.warn}>
+                受限 <b>{restrictedCount}</b>
+              </span>
+            )}
             <span className={styles.bad}>
               全部限流 <b>{counts.limited}</b>
             </span>
@@ -314,20 +335,23 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
                 const key = provider.id + "\u0000" + m.id
                 const isBusy = !!busy[key]
                 const member = memberHintOf(m)
-                const reset = m.nextResetAt !== null && m.nextResetAt !== undefined ? fmtReset(m.nextResetAt) : ""
+                const reset = fmtReset(m.nextResetAt)
+                const catalogFailed = m.restriction === "catalog-failed"
                 const hasChannelStats = isAggregate && typeof m.totalChannels === "number" && m.totalChannels > 0
                 const accText = isAggregate
                   ? hasChannelStats
                     ? (m.activeChannels ?? 0) + "/" + m.totalChannels + " 渠道参与"
                     : "跨渠道"
                   : m.enabledAccounts > 0
-                    ? m.usableAccounts + "/" + m.enabledAccounts + " 号可用"
+                    ? m.usableAccounts + "/" + m.enabledAccounts + (catalogFailed ? " 号确认可用" : " 号可用")
                     : "无账号"
                 const accTitle = isAggregate
                   ? hasChannelStats
                     ? "该聚合模型参与轮换的候选渠道数 / 总候选渠道数"
                     : "聚合路由不持有独立账号，复用各渠道账号与额度"
-                  : "已启用账号中还能用该模型的比例"
+                  : catalogFailed
+                    ? "部分账号的模型目录读取失败，暂时无法确认权限。请检查登录状态或网络后刷新。"
+                    : "已启用账号中还能用该模型的比例"
                 return (
                   <div
                     key={m.id}
@@ -343,14 +367,20 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
                     <code className={styles.id} title={m.id}>
                       {m.id}
                     </code>
-                    <span className={clsx(styles.tag, styles[m.state])}>{stateText(m)}</span>
-                    {member ? (
+                    <span
+                      className={clsx(styles.tag, styles[m.state], m.state === "restricted" && member && styles.member)}
+                      title={m.state === "restricted" && member ? member : undefined}
+                    >
+                      {stateText(m)}
+                    </span>
+                    {member && m.state !== "restricted" ? (
                       <span className={styles.member} title={member}>
                         会员专享
                       </span>
                     ) : null}
                     {reset ? (
                       <span className={styles.reset} title="限额重置时间">
+                        {m.restriction === "quota" ? "重置 " : ""}
                         {reset}
                       </span>
                     ) : null}
@@ -384,7 +414,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
               </>
             ) : (
               <>
-                「可用」＝ 至少还有一个已启用账号没被该模型限流；「全部限流」＝
+                「可用」表示至少一个已启用账号可调用该模型。部分账号受限时，模型会同时出现在「可用」和「受限」中。「全部限流」＝
                 所有已启用账号都在重置窗口内。关闭开关后下游 <code>/v1/models</code>{" "}
                 不再列出该模型。标有「会员专享」的模型需要会员 / 订阅账号才能调用
                 （鼠标悬停标签可看渠道给出的具体原因）。该标签仅在渠道上游下发限制原因时显示；未显示不代表一定无需会员，
