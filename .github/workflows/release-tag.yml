@@ -52,10 +52,17 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      - name: Setup Node
+        # ⚠️ 同 upgrade-upstream.yml：runner 默认 Node 22 不满足 engines（^24.11 || >=26），
+        #    会让 lint/typecheck/build/test 全程刷 Unsupported engine 警告。
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.0"
       - name: Setup pnpm
+        # ⚠️ 与 package.json 的 packageManager、Dockerfile、其余 workflow 同为 11.29.1。
         uses: pnpm/action-setup@v6
         with:
-          version: 11
+          version: "11.29.1"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint (vp lint)
