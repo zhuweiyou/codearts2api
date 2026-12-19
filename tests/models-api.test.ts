@@ -213,3 +213,48 @@ test("modelsService.overview 目录所有候选全被拒绝时 auto 也标为 un
   assert.equal(overview.counts.usable, 0)
   assert.equal(overview.counts.unavailable, 2)
 })
+
+test("配额和会员按已启用账号合并，与冷却去重，不影响手动开关", async () => {
+  const resetAt = Date.now() + 60000
+  const quota = { accountId: "a", reason: "quota", resetAt }
+  const member = { accountId: "b", reason: "membership" }
+  const service = createModelsService({
+    rpc: async (method) => {
+      if (method === "model.list")
+        return {
+          models: [
+            { id: "all", accountRestrictions: [quota, member] },
+            { id: "partial", accountRestrictions: [quota] },
+            { id: "pro", accountRestrictions: [member, { ...member, accountId: "a" }] },
+            { id: "off", accountRestrictions: [quota, member], disabled: true },
+            { id: "old", accountRestrictions: [{ ...quota, accountId: "c" }] },
+          ],
+        }
+      if (method === "account.list")
+        return {
+          accounts: [
+            { id: "a", modelRateLimits: { all: resetAt + 100, partial: resetAt - 100 } },
+            { id: "b" },
+            { id: "c", enabled: false },
+          ],
+        }
+      return {}
+    },
+  })
+  const result = await service.overview("today")
+  const rows = result.models as any[]
+  assert.deepEqual(
+    rows.map((m) => [m.state, m.usableAccounts, m.nextResetAt]),
+    [
+      ["restricted", 0, resetAt + 100],
+      ["partial", 1, resetAt],
+      ["restricted", 0, null],
+      ["off", 0, resetAt],
+      ["ok", 2, null],
+    ],
+  )
+  assert.equal(rows[0].restriction, "quota")
+  assert.equal(rows[2].restriction, "membership")
+  assert.equal(result.counts.restricted, 2)
+  assert.equal(result.counts.usable, 2)
+})

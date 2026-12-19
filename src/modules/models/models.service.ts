@@ -20,30 +20,46 @@ function summarize(models: any[], accounts: any[], now: number) {
   const enabled = list.filter((a) => a.enabled !== false)
   return (Array.isArray(models) ? models : []).map((m) => {
     const id = String(m.id)
-    const limits: { accountId: string; resetAt: number }[] = []
-    for (const acc of enabled) {
-      const raw = acc.modelRateLimits
-      if (raw === null || typeof raw !== "object") continue
-      const at = raw[id]
-      if (typeof at === "number" && Number.isFinite(at) && at > now)
-        limits.push({ accountId: String(acc.id), resetAt: at })
+    // 同一个账号可能同时受目录权限和运行时冷却限制，只扣一次。
+    const restrictions = new Map<string, { reason: string; resetAt?: number }>()
+    for (const rule of Array.isArray(m.accountRestrictions) ? m.accountRestrictions : []) {
+      if (typeof rule?.accountId === "string" && ["membership", "quota", "unavailable"].includes(rule.reason))
+        restrictions.set(rule.accountId, rule)
     }
-    const limitedAccounts = limits.length
+    const reasons = new Set<string>()
+    const resets: number[] = []
+    let limitedAccounts = 0
+    for (const acc of enabled) {
+      const rule = restrictions.get(String(acc.id))
+      const at = acc.modelRateLimits?.[id]
+      const cooldown = typeof at === "number" && Number.isFinite(at) && at > now ? at : 0
+      if (!rule && !cooldown) continue
+      limitedAccounts++
+      if (rule) reasons.add(rule.reason)
+      // 会员限制没有已知的恢复时间。额度和冷却重叠时取该账号较晚的时间。
+      if (!rule) resets.push(cooldown)
+      else if (rule.reason === "quota" && Number.isFinite(rule.resetAt) && rule.resetAt! > now)
+        resets.push(Math.max(rule.resetAt!, cooldown))
+    }
+    const restriction = reasons.has("quota")
+      ? "quota"
+      : reasons.size === 1
+        ? [...reasons][0]
+        : reasons.size
+          ? "unavailable"
+          : undefined
     const usableAccounts = Math.max(0, enabled.length - limitedAccounts)
-    const nextResetAt = limits.length > 0 ? Math.min(...limits.map((l) => l.resetAt)) : null
+    const nextResetAt = resets.length > 0 ? Math.min(...resets) : null
     let state: string
     if (m.dead === true) state = "dead"
     else if (m.disabled === true) state = "off"
     else if (enabled.length === 0) state = "ok"
     else if (usableAccounts > 0) state = limitedAccounts > 0 ? "partial" : "ok"
-    else state = "limited"
+    else state = restriction ? "restricted" : "limited"
     return {
       id,
       name: String(m.name ?? m.id),
-      // ⚠️ 模型说明**照实透传**：会员 / 订阅专用模型的限制原因由上游写在这里
-      //    （例如「该模型仅限有效订阅用户使用」），面板据此标注「会员专享」。
-      //    `model.list` 不透出 `accessible` / `subscriptionPriority`，说明文字是
-      //    目前唯一能拿到限制原因的字段。
+      ...(restriction ? { restriction } : {}),
       ...(typeof m.description === "string" && m.description.trim() ? { description: m.description } : {}),
       disabled: m.disabled === true,
       dead: m.dead === true,
@@ -58,7 +74,17 @@ function summarize(models: any[], accounts: any[], now: number) {
 }
 
 function summarizeCounts(rows: any[]) {
-  const counts: any = { total: rows.length, ok: 0, partial: 0, limited: 0, unavailable: 0, off: 0, dead: 0, usable: 0 }
+  const counts: any = {
+    total: rows.length,
+    ok: 0,
+    partial: 0,
+    limited: 0,
+    restricted: 0,
+    unavailable: 0,
+    off: 0,
+    dead: 0,
+    usable: 0,
+  }
   for (const r of rows) if (counts[r.state] !== undefined) counts[r.state] += 1
   counts.usable = counts.ok + counts.partial
   return counts

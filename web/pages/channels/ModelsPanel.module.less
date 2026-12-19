@@ -146,6 +146,7 @@
   border-radius: 50%;
   background: var(--dsw-alias-state-success-primary, #15803d);
 }
+.mrow[data-state="restricted"] .dot,
 .mrow[data-state="partial"] .dot,
 .mrow[data-state="unavailable"] .dot {
   background: var(--dsw-alias-state-warn-primary, #b45309);
@@ -200,6 +201,7 @@
   background: rgb(21 128 61/10%);
   color: var(--dsw-alias-state-success-primary, #15803d);
 }
+.tag.restricted,
 .tag.partial,
 .tag.unavailable {
   background: rgb(180 83 9/10%);
@@ -217,6 +219,7 @@
   background: rgb(180 83 9/10%);
   color: var(--dsw-alias-state-warn-primary, #b45309);
 }
+.tag.member,
 .member {
   flex: none;
   display: inline-block;

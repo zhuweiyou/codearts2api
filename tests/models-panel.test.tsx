@@ -445,3 +445,39 @@ test("聚合模型无参与渠道时标为「无参与渠道」并支持筛选�
   assert.equal(view.queryByRole("button", { name: /^无参与渠道 / }), null)
   assert.ok(view.container.querySelector('[data-model="m-ok"]'))
 })
+
+test("模型列表显示倍率、额度重置和会员限制，受限项不计入可用", async () => {
+  const models = [
+    {
+      id: "pro",
+      name: "Pro · x5",
+      state: "restricted",
+      restriction: "quota",
+      nextResetAt: new Date(2030, 5, 6, 12, 34).getTime(),
+      usableAccounts: 0,
+      enabledAccounts: 1,
+    },
+    { id: "vip", name: "VIP · x4", state: "restricted", restriction: "membership", description: "Pro" },
+    { id: "flash", name: "Flash · x0.5", state: "ok" },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        models,
+        counts: { total: 3, usable: 1, restricted: 2, partial: 0, limited: 0, off: 0, dead: 0 },
+      }),
+    })),
+  )
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  const row = view.container.querySelector('[data-model="pro"]')!
+  assert.match(row.textContent || "", /Pro · x5.*额度耗尽.*重置 6\/6 12:34.*0\/1 号可用/)
+  assert.equal(view.container.querySelector('[data-model="vip"] [title="Pro"]')?.textContent, "会员专享")
+  fireEvent.click(view.getByRole("button", { name: /受限/ }))
+  assert.equal(view.container.querySelectorAll("[data-model]").length, 2)
+  fireEvent.click(view.getByRole("button", { name: /^可用/ }))
+  assert.equal(view.container.querySelectorAll("[data-model]").length, 1)
+  assert.ok(view.getByText("Flash · x0.5"))
+})
