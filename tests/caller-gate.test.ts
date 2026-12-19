@@ -89,6 +89,60 @@ function fakeRequest(key, body, method = "POST") {
   return request
 }
 
+test("按目录原名授权和转发，仅规范化顶层 model，支持带斜杠的模型名", async () => {
+  const home = makeHome({ groups: [{ name: "basic", allow: ["aggregate/qwen4-max", "demo/Org/Model-A"] }] })
+  const resolveModelId = async (id) => (id === "aggregate/Qwen4-max" ? "aggregate/qwen4-max" : "demo/Org/Model-A")
+  const gate = createCallerGate({ home, resolveModelId })
+  for (const [path, model, canonical] of [
+    ["/v1/chat/completions", "aggregate/Qwen4-max", "aggregate/qwen4-max"],
+    ["/v1/responses", "DEMO/org/MODEL-A", "demo/Org/Model-A"],
+  ]) {
+    const data = { model, stream: true, metadata: { model }, input: "你好" }
+    const result = await gate.inspect(fakeRequest(BASIC_KEY, JSON.stringify(data)), new URL(path, CHAT), "POST")
+    assert.equal(result.ok, true)
+    assert.equal(result.model, canonical)
+    assert.deepEqual(JSON.parse(result.body.toString()), { ...data, model: canonical })
+  }
+})
+
+test("大小写变化不绕过 deny、聚合限制和已从目录隐藏的关闭模型", async () => {
+  const home = makeHome({
+    groups: [
+      { name: "full", allow: ["*"], deny: ["demo/Denied"] },
+      { name: "basic", allow: ["demo/*"] },
+    ],
+    disabledModels: { demo: { Hidden: true } },
+  })
+  const gate = createCallerGate({
+    home,
+    resolveModelId: async (id, hidden) => {
+      assert.ok(hidden.get("demo").has("Hidden"))
+      return { "Demo/DENIED": "demo/Denied", "AGGREGATE/Auto": "aggregate/auto", "DEMO/hidden": "demo/Hidden" }[id]
+    },
+  })
+  for (const [key, model, code] of [
+    [FULL_KEY, "Demo/DENIED", "model_not_allowed"],
+    [BASIC_KEY, "AGGREGATE/Auto", "model_not_allowed"],
+    [BASIC_KEY, "DEMO/hidden", "model_disabled"],
+  ]) {
+    const result = await gate.inspect(fakeRequest(key, JSON.stringify({ model })), CHAT, "POST")
+    assert.equal(result.status, 403)
+    assert.equal(result.error.code, code)
+  }
+})
+
+test("精确匹配保留原始请求体，同名歧义不猜测，目录外模型仍可显式调用", async () => {
+  const gate = createCallerGate({ home: makeHome(), resolveModelId: async (id) => (id === "demo/FOO" ? null : id) })
+  for (const model of ["demo/Foo", "demo/foo", "demo/New"]) {
+    const body = JSON.stringify({ model }, null, 2)
+    const result = await gate.inspect(fakeRequest(FULL_KEY, body), CHAT, "POST")
+    assert.equal(result.body.toString(), body)
+  }
+  const ambiguous = await gate.inspect(fakeRequest(FULL_KEY, '{"model":"demo/FOO"}'), CHAT, "POST")
+  assert.equal(ambiguous.status, 400)
+  assert.equal(ambiguous.error.code, "ambiguous_model")
+})
+
 test("没有 caller-keys.json 时闸门整层不生效（默认关闭）", async () => {
   const home = makeHome({ store: false })
   const gate = createCallerGate({ home })

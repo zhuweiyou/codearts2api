@@ -288,9 +288,18 @@ export async function createHost() {
   }
   ctx.logger?.info?.(`[codearts2api] 上游契约核对通过：${[...connection.routes.keys()].join(", ")}`)
 
+  // 兼容尚未导出解析器的插件版本。鉴权和直连网关必须使用同一套大小写匹配规则。
+  const resolveId = Reflect.get(plugin, "resolveGatewayModelId")
+  // ctx.get("llm") 每次返回新的 traceable Proxy，会让 resolveGatewayModelId 的 WeakMap 缓存永远不命中。
+  // 在 createHost 时取一次固定引用并复用（同一个对象身份才能命中按身份建键的目录缓存）。
+  const llm = ctx.get("llm")
   return {
     ctx,
     home,
+    resolveModelId:
+      typeof resolveId === "function"
+        ? (id: string, hidden: ReadonlyMap<string, ReadonlySet<string>>) => resolveId(llm, id, hidden)
+        : undefined,
     /** HTTP 502 自动禁用账号服务。 */
     autoDisable502,
     /** Raccoon (商汤) 代理池服务（供 HTTP 管理接口复用同一实例）。 */

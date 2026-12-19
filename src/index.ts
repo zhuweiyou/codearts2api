@@ -38,6 +38,7 @@ const callerGate = createCallerGate({
   home: host.home,
   logger: console,
   upstreamKey: readUpstreamKey,
+  resolveModelId: host.resolveModelId,
 })
 // <<< caller-gate
 const adminAuth = resolveAdminAuth()
