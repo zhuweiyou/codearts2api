@@ -14,6 +14,9 @@ export class ModelsError extends AppError {
   }
 }
 
+// 先提示需要排查的目录故障，再提示权限问题。只有额度和冷却可以按时间恢复。
+const restrictionPriority = ["catalog-failed", "unavailable", "membership", "quota"]
+
 /** 目录 + 账号限流 → 逐模型状态。 */
 function summarize(models: any[], accounts: any[], now: number) {
   const list = Array.isArray(accounts) ? accounts : []
@@ -23,8 +26,9 @@ function summarize(models: any[], accounts: any[], now: number) {
     // 同一个账号可能同时受目录权限和运行时冷却限制，只扣一次。
     const restrictions = new Map<string, { reason: string; resetAt?: number }>()
     for (const rule of Array.isArray(m.accountRestrictions) ? m.accountRestrictions : []) {
-      if (typeof rule?.accountId === "string" && ["membership", "quota", "unavailable"].includes(rule.reason))
-        restrictions.set(rule.accountId, rule)
+      const id = rule?.accountId
+      if ((typeof id === "string" || Number.isFinite(id)) && restrictionPriority.includes(rule.reason))
+        restrictions.set(String(id), rule)
     }
     const reasons = new Set<string>()
     const resets: number[] = []
@@ -38,18 +42,19 @@ function summarize(models: any[], accounts: any[], now: number) {
       if (rule) reasons.add(rule.reason)
       // 会员限制没有已知的恢复时间。额度和冷却重叠时取该账号较晚的时间。
       if (!rule) resets.push(cooldown)
-      else if (rule.reason === "quota" && Number.isFinite(rule.resetAt) && rule.resetAt! > now)
-        resets.push(Math.max(rule.resetAt!, cooldown))
+      else if (
+        rule.reason === "quota" &&
+        typeof rule.resetAt === "number" &&
+        Number.isFinite(rule.resetAt) &&
+        rule.resetAt > now
+      )
+        resets.push(Math.max(rule.resetAt, cooldown))
     }
-    const restriction = reasons.has("quota")
-      ? "quota"
-      : reasons.size === 1
-        ? [...reasons][0]
-        : reasons.size
-          ? "unavailable"
-          : undefined
+    const restriction = restrictionPriority.find((reason) => reasons.has(reason))
     const usableAccounts = Math.max(0, enabled.length - limitedAccounts)
-    const nextResetAt = resets.length > 0 ? Math.min(...resets) : null
+    // 全部受限和部分受限共用同一判定，避免把单个账号的时间挂在会员或故障标签旁。
+    const timed = !restriction || restriction === "quota"
+    const nextResetAt = timed && resets.length > 0 ? Math.min(...resets) : null
     let state: string
     if (m.dead === true) state = "dead"
     else if (m.disabled === true) state = "off"
@@ -78,6 +83,7 @@ function summarizeCounts(rows: any[]) {
     total: rows.length,
     ok: 0,
     partial: 0,
+    partialRestricted: 0,
     limited: 0,
     restricted: 0,
     unavailable: 0,
@@ -85,7 +91,11 @@ function summarizeCounts(rows: any[]) {
     dead: 0,
     usable: 0,
   }
-  for (const r of rows) if (counts[r.state] !== undefined) counts[r.state] += 1
+  for (const r of rows) {
+    if (counts[r.state] !== undefined) counts[r.state] += 1
+    if (r.state === "partial" && r.restriction) counts.partialRestricted++
+  }
+  counts.partialLimited = counts.partial - counts.partialRestricted
   counts.usable = counts.ok + counts.partial
   return counts
 }

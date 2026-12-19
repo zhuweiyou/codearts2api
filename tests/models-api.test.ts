@@ -246,15 +246,67 @@ test("配额和会员按已启用账号合并，与冷却去重，不影响手�
   assert.deepEqual(
     rows.map((m) => [m.state, m.usableAccounts, m.nextResetAt]),
     [
-      ["restricted", 0, resetAt + 100],
+      ["restricted", 0, null],
       ["partial", 1, resetAt],
       ["restricted", 0, null],
-      ["off", 0, resetAt],
+      ["off", 0, null],
       ["ok", 2, null],
     ],
   )
-  assert.equal(rows[0].restriction, "quota")
+  assert.equal(rows[0].restriction, "membership")
   assert.equal(rows[2].restriction, "membership")
   assert.equal(result.counts.restricted, 2)
+  assert.equal(result.counts.partialRestricted, 1)
+  assert.equal(result.counts.partialLimited, 0)
   assert.equal(result.counts.usable, 2)
+})
+
+test("混合限制在全部和部分受限时使用同一时间规则，目录读取失败单独提示", async () => {
+  const resetAt = Date.now() + 60000
+  const quota = { accountId: 1, reason: "quota", resetAt }
+  const member = { accountId: "2", reason: "membership" }
+  const unavailable = { accountId: "1", reason: "unavailable" }
+  const failed = { accountId: "2", reason: "catalog-failed" }
+  for (const partial of [false, true]) {
+    const service = createModelsService({
+      rpc: async (method) => {
+        if (method === "model.list")
+          return {
+            models: [
+              { id: "both", accountRestrictions: [quota, member] },
+              { id: "missing", accountRestrictions: [member, unavailable] },
+              { id: "failed", accountRestrictions: [failed, quota] },
+              { id: "cooldown", accountRestrictions: [member] },
+              { id: "timed", accountRestrictions: [quota] },
+              { id: "legacy" },
+            ],
+          }
+        if (method === "account.list")
+          return {
+            accounts: [
+              { id: "1", modelRateLimits: { cooldown: resetAt, timed: resetAt + 100, legacy: resetAt } },
+              { id: 2, modelRateLimits: { timed: resetAt + 200 } },
+              ...(partial ? [{ id: "3" }] : []),
+            ],
+          }
+        return {}
+      },
+    })
+    const { models, counts } = await service.overview("todayintl")
+    const state = partial ? "partial" : "restricted"
+    assert.deepEqual(
+      models.map((m: any) => [m.state, m.restriction, m.nextResetAt]),
+      [
+        [state, "membership", null],
+        [state, "unavailable", null],
+        [state, "catalog-failed", null],
+        [state, "membership", null],
+        [state, "quota", resetAt + 100],
+        ["partial", undefined, resetAt],
+      ],
+    )
+    assert.equal(counts.partialRestricted, partial ? 5 : 0)
+    assert.equal(counts.partialLimited, 1)
+    assert.equal(counts.usable, partial ? 6 : 1)
+  }
 })

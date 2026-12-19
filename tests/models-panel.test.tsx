@@ -447,13 +447,14 @@ test("聚合模型无参与渠道时标为「无参与渠道」并支持筛选�
 })
 
 test("模型列表显示倍率、额度重置和会员限制，受限项不计入可用", async () => {
+  vi.setSystemTime(new Date(2030, 5, 6, 9, 0))
   const models = [
     {
       id: "pro",
       name: "Pro · x5",
       state: "restricted",
       restriction: "quota",
-      nextResetAt: new Date(2030, 5, 6, 12, 34).getTime(),
+      nextResetAt: new Date(2030, 5, 7, 12, 34).getTime(),
       usableAccounts: 0,
       enabledAccounts: 1,
     },
@@ -473,11 +474,66 @@ test("模型列表显示倍率、额度重置和会员限制，受限项不计�
   const view = render(<ModelsPanel />)
   await act(async () => {})
   const row = view.container.querySelector('[data-model="pro"]')!
-  assert.match(row.textContent || "", /Pro · x5.*额度耗尽.*重置 6\/6 12:34.*0\/1 号可用/)
+  assert.match(row.textContent || "", /Pro · x5.*额度耗尽.*重置 6\/7 12:34.*0\/1 号可用/)
   assert.equal(view.container.querySelector('[data-model="vip"] [title="Pro"]')?.textContent, "会员专享")
   fireEvent.click(view.getByRole("button", { name: /受限/ }))
   assert.equal(view.container.querySelectorAll("[data-model]").length, 2)
   fireEvent.click(view.getByRole("button", { name: /^可用/ }))
   assert.equal(view.container.querySelectorAll("[data-model]").length, 1)
   assert.ok(view.getByText("Flash · x0.5"))
+})
+
+test("同日重置只显示时分，目录读取失败不误报会员限制，部分受限仍可用", async () => {
+  vi.setSystemTime(new Date(2030, 5, 6, 9, 0))
+  const models = [
+    {
+      id: "today",
+      name: "Today",
+      state: "restricted",
+      restriction: "quota",
+      nextResetAt: new Date(2030, 5, 6, 12, 34).getTime(),
+    },
+    {
+      id: "unknown",
+      state: "restricted",
+      restriction: "catalog-failed",
+      description: "会员专享",
+      usableAccounts: 0,
+      enabledAccounts: 2,
+    },
+    { id: "some", state: "partial", restriction: "catalog-failed", usableAccounts: 1, enabledAccounts: 2 },
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        models,
+        counts: {
+          total: 3,
+          usable: 1,
+          restricted: 2,
+          partial: 1,
+          partialLimited: 0,
+          partialRestricted: 1,
+          limited: 0,
+          off: 0,
+          dead: 0,
+        },
+      }),
+    })),
+  )
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  assert.ok(view.getByText("重置 12:34"))
+  assert.ok(view.getByText("目录读取失败"))
+  assert.ok(view.getByText("部分目录读取失败"))
+  assert.ok(view.getByText("1/2 号确认可用"))
+  assert.equal(view.queryByText("会员专享"), null)
+  assert.ok(view.getByRole("button", { name: /^限流 0/ }))
+  fireEvent.click(view.getByRole("button", { name: /^受限 3/ }))
+  assert.equal(view.container.querySelectorAll("[data-model]").length, 3)
+  fireEvent.click(view.getByRole("button", { name: /^可用 1/ }))
+  assert.ok(view.container.querySelector('[data-model="some"]'))
+  assert.equal(view.container.querySelectorAll("[data-model]").length, 1)
 })
