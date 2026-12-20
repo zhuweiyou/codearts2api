@@ -107,7 +107,8 @@ async function request<T = any>(path: string, init: RequestInit = {}): Promise<T
   if (!r.ok) throw new Error((data && (data as any).error) || "HTTP " + r.status)
   return data as T
 }
-const getOverview = (id: string, signal?: AbortSignal) => request("/" + encodeURIComponent(id), { signal })
+const getOverview = (id: string, signal: AbortSignal, force: boolean) =>
+  request("/" + encodeURIComponent(id) + (force ? "/refresh" : ""), force ? { method: "POST", signal } : { signal })
 const toggleModel = (provider: string, modelId: string, disabled: boolean) =>
   request("/" + encodeURIComponent(provider) + "/models/" + encodeURIComponent(modelId), {
     method: "PATCH",
@@ -138,6 +139,9 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
   const [filter, setFilter] = useState("all")
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [err, setErr] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [notice, setNotice] = useState("")
+  const manual = useRef<AbortController | null>(null)
   const providerIdRef = useRef<string>("")
   const loadController = useRef<AbortController | null>(null)
   const activeRef = useRef(active)
@@ -172,23 +176,50 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
     return () => obs.disconnect()
   }, [])
 
-  const load = async (id: string) => {
-    if (!activeRef.current || providerIdRef.current !== id) return
+  const load = async (id: string, force = false) => {
+    if (!activeRef.current || providerIdRef.current !== id || manual.current) return
     loadController.current?.abort()
     const controller = new AbortController()
     loadController.current = controller
+    if (force) {
+      manual.current = controller
+      setRefreshing(true)
+      setErr(null)
+      setNotice("")
+    }
     try {
-      const res = await getOverview(id, controller.signal)
+      const res = await getOverview(id, controller.signal, force)
       if (controller.signal.aborted || providerIdRef.current !== id) return
       setData(res)
       setErr(null)
+      let nextNotice = ""
+      if (force) {
+        if (res.refreshMode === "degraded") {
+          nextNotice = "刷新未拿到完整目录（上游失败或仅返回兜底目录），已保留上次结果。"
+        } else if (!res.refreshMode || res.refreshMode === "list") {
+          nextNotice = "已重新读取列表，当前渠道或网关版本不支持强制刷新目录。"
+        }
+      }
+      setNotice(nextNotice)
     } catch (e: any) {
-      if (!controller.signal.aborted && providerIdRef.current === id) setErr(String(e?.message ?? e))
+      if (!controller.signal.aborted && providerIdRef.current === id) {
+        setNotice("")
+        setErr((force ? "刷新失败，" : "") + String(e?.message ?? e))
+      }
+    } finally {
+      if (manual.current === controller) {
+        manual.current = null
+        setRefreshing(false)
+      }
     }
   }
 
   useEffect(() => {
     loadController.current?.abort()
+    manual.current = null
+    setRefreshing(false)
+    setNotice("")
+    setErr(null)
     if (!provider || !active) return
     setData(null)
     setQ("")
@@ -280,8 +311,16 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
               {t.label} <span className={styles.t}>{t.n}</span>
             </button>
           ))}
-          <button type="button" className={styles.icon} title="刷新" onClick={() => load(provider.id)}>
-            ↻
+          <button
+            type="button"
+            className={styles.icon}
+            title="刷新"
+            aria-label="刷新"
+            aria-busy={refreshing}
+            disabled={refreshing || Object.keys(busy).length > 0}
+            onClick={() => load(provider.id, true)}
+          >
+            {refreshing ? "…" : "↻"}
           </button>
           <button
             type="button"
@@ -293,6 +332,16 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
           </button>
         </div>
       </div>
+      {refreshing || notice ? (
+        <div className={styles.note} role="status">
+          {refreshing ? (isAggregate ? "正在更新聚合候选…" : "正在刷新模型目录和账号权限…") : notice}
+        </div>
+      ) : null}
+      {err ? (
+        <div className={styles.err} role="alert">
+          {err}
+        </div>
+      ) : null}
       {open ? (
         <>
           <div className={styles.sum}>
@@ -393,7 +442,7 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
                       role="switch"
                       aria-checked={m.disabled ? "false" : "true"}
                       aria-label={(m.name || m.id) + " 是否启用"}
-                      disabled={isBusy}
+                      disabled={isBusy || refreshing}
                       onClick={() => onToggle(m)}
                     />
                   </div>
@@ -404,7 +453,6 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
           {data && data.accountsError ? (
             <div className={styles.err}>{data.accountsError} —— 限流状态不可信，请刷新重试</div>
           ) : null}
-          {err ? <div className={styles.err}>{err}</div> : null}
           <div className={styles.note}>
             {isAggregate ? (
               <>
