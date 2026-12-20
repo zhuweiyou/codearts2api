@@ -30,10 +30,11 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function response(id: string) {
+function response(id: string, refreshMode?: string) {
   return {
     ok: true,
     json: async () => ({
+      ...(refreshMode ? { refreshMode } : {}),
       models: [{ id, name: id, state: "ok", disabled: false }],
       counts: { total: 1, usable: 1, partial: 0, limited: 0, off: 0, dead: 0 },
     }),
@@ -596,4 +597,35 @@ test("手动刷新失败保留模型和开关，允许重试", async () => {
   })
   assert.equal(view.queryByRole("alert"), null)
   assert.ok(view.container.querySelector('[data-model="new"]'))
+})
+
+test("手动刷新区分降级结果与可信刷新，catalog/aggregate 不显示提示", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(response("before"))
+    .mockResolvedValueOnce(response("old", "degraded"))
+    .mockResolvedValueOnce(response("catalog", "catalog"))
+    .mockResolvedValueOnce(response("aggregate", "aggregate"))
+  vi.stubGlobal("fetch", fetcher)
+  const view = render(<ModelsPanel />)
+  await act(async () => {})
+  const button = view.getByTitle("刷新")
+
+  await act(async () => {
+    fireEvent.click(button)
+  })
+  assert.match(view.getByRole("status").textContent ?? "", /已保留上次结果/)
+  assert.ok(view.container.querySelector('[data-model="old"]'))
+
+  await act(async () => {
+    fireEvent.click(button)
+  })
+  assert.equal(view.queryByRole("status"), null)
+  assert.ok(view.container.querySelector('[data-model="catalog"]'))
+
+  await act(async () => {
+    fireEvent.click(button)
+  })
+  assert.equal(view.queryByRole("status"), null)
+  assert.ok(view.container.querySelector('[data-model="aggregate"]'))
 })

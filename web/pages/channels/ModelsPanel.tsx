@@ -192,11 +192,15 @@ export function ModelsPanel({ active = true }: { active?: boolean }) {
       if (controller.signal.aborted || providerIdRef.current !== id) return
       setData(res)
       setErr(null)
-      setNotice(
-        force && (!res.refreshMode || res.refreshMode === "list")
-          ? "已重新读取列表，当前渠道或网关版本不支持强制刷新目录。"
-          : "",
-      )
+      let nextNotice = ""
+      if (force) {
+        if (res.refreshMode === "degraded") {
+          nextNotice = "刷新未拿到完整目录（上游失败或仅返回兜底目录），已保留上次结果。"
+        } else if (!res.refreshMode || res.refreshMode === "list") {
+          nextNotice = "已重新读取列表，当前渠道或网关版本不支持强制刷新目录。"
+        }
+      }
+      setNotice(nextNotice)
     } catch (e: any) {
       if (!controller.signal.aborted && providerIdRef.current === id) {
         setNotice("")
