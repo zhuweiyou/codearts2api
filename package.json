@@ -34,7 +34,7 @@
     "@deepseek-ai/dsh-credentials-local": "0.3.0-rc.1",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
     "cookie-parser": "^1.4.7",
-    "dsh-providers-hub": "git+https://github.com/iJetLi/dsh-providers-hub.git#654357b872cb22484add833f8c061191e8132413",
+    "dsh-providers-hub": "git+https://github.com/iJetLi/dsh-providers-hub.git#305468ebf667e85c9039ec6fb7e316321c2d69c6",
     "express": "^5.3.0"
   },
   "devDependencies": {
