@@ -207,6 +207,9 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+            APP_REVISION=${{ steps.source.outputs.sha }}
           # PR：load 到本地用于冒烟、不推送；发布调用：按 digest 推送。
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ github.event_name == 'pull_request' && steps.meta.outputs.tags || '' }}

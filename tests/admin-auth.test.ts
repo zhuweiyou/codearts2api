@@ -22,6 +22,7 @@ const PROTECTED_APIS = [
   "/admin/dashboard/api",
   "/admin/models/api/opencode",
   "/admin/oauth-relay/replay",
+  "/admin/version/api",
   "/relay/12345/",
   "/api/jet-hub",
 ]
@@ -184,7 +185,13 @@ test("大小写变体也必须被拦截（P0 回归）", async (t) => {
   const app = await startTestApp({ adminKey: TEST_ADMIN_KEY })
   t.onTestFinished(() => app.close())
 
-  for (const path of ["/Admin/Callers/Api/state", "/ADMIN/models/api/opencode", "/API/jet-hub", "/Relay/12345/"]) {
+  for (const path of [
+    "/Admin/Callers/Api/state",
+    "/ADMIN/models/api/opencode",
+    "/Admin/Version/Api",
+    "/API/jet-hub",
+    "/Relay/12345/",
+  ]) {
     const response = await fetch(`${app.origin}${path}`, { headers: JSON_ACCEPT })
     assert.equal(response.status, 401, `${path} 大小写变体也必须 401`)
   }

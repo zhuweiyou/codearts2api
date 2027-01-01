@@ -40,6 +40,11 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
 
+ARG APP_VERSION=""
+ARG APP_REVISION=""
+ENV CODEARTS2API_VERSION=${APP_VERSION}
+ENV CODEARTS2API_REVISION=${APP_REVISION}
+
 ENV NODE_ENV=production
 # 本程序自己的状态目录（账号池、凭据、网关 Key、管理密钥），挂卷持久化
 ENV CODEARTS2API_HOME=/data
