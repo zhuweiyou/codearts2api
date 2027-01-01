@@ -11,6 +11,7 @@ import { routes } from "./routes"
 import { useAdminAuthVisible } from "./hooks/useAdminAuthVisible"
 import { useMeasureGutter } from "./hooks/useMeasureGutter"
 import { OAuthRelayFix } from "./components/OAuthRelayFix"
+import { VersionBadge } from "./components/VersionBadge"
 import { logout } from "./api/auth"
 import { THEMES, useThemeStore } from "./store/theme"
 import brandLogoUrl from "./assets/logo-512.png?url"
@@ -115,6 +116,7 @@ export default function App() {
             id="c2a-actions"
             aria-label="后台操作"
           >
+            <VersionBadge />
             <OAuthRelayFix />
             <span ref={themeWrapRef} className="c2a-inline-flex">
               <button

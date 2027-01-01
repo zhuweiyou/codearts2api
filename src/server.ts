@@ -32,6 +32,8 @@ import {
 import { createCreditsCacheService } from "./modules/credits-cache/credits-cache.service.ts"
 import { createRaccoonProxyController } from "./modules/raccoon-proxy/raccoon-proxy.controller.ts"
 import { createRaccoonProxyPoolService } from "./modules/raccoon-proxy/raccoon-proxy.service.ts"
+import { createVersionController } from "./modules/version/version.controller.ts"
+import { createVersionService } from "./modules/version/version.service.ts"
 import { CARRIER_PATH, JET_HUB_ENDPOINT, JET_HUB_PATH, rpcEnvelope } from "./core/upstream.ts"
 
 /** node req/res ↔ WHATWG Request/Response 适配。 */
@@ -67,6 +69,9 @@ export async function createHttpServer(host, options: any = {}) {
   const logger = options.logger
   const callersService = createCallersService({ home: host.home, logger })
   const callerAdmin = createCallersController({ service: callersService })
+  const versionService =
+    options.versionService ?? createVersionService({ home: host.home, logger, ...options.versionServiceOptions })
+  const versionAdmin = createVersionController({ service: versionService })
   const oauthRelay = createOAuthRelay({ logger })
   const raccoonProxyPool =
     host.raccoonProxyPool ??
@@ -200,6 +205,7 @@ export async function createHttpServer(host, options: any = {}) {
     "/healthz",
     a(async (req, res) => {
       const gateway = await readGatewayState(host)
+      const current = versionService.getCurrentVersion()
       sendAdminJson(res, 200, {
         ok: true,
         home: host.home,
@@ -208,6 +214,8 @@ export async function createHttpServer(host, options: any = {}) {
         proxyGateway,
         adminAuth: adminKeyEnabled(),
         gateway,
+        version: current.version,
+        revision: current.shortRevision,
       })
     }),
   )
@@ -259,6 +267,7 @@ export async function createHttpServer(host, options: any = {}) {
       "/admin/models/api",
       "/admin/oauth-relay",
       "/admin/raccoon-proxy/api",
+      "/admin/version/api",
     ],
     adminGuard,
   )
@@ -272,6 +281,7 @@ export async function createHttpServer(host, options: any = {}) {
   adminApi.use("/models/api", adminGuard, modelsAdmin.router)
   adminApi.use("/oauth-relay", adminGuard, oauthRelay.replayRouter)
   adminApi.use("/raccoon-proxy/api", adminGuard, raccoonProxyAdmin.router)
+  adminApi.use("/version/api", adminGuard, versionAdmin.router)
   app.use("/admin", adminApi)
   app.use("/relay", adminGuard, oauthRelay.relayRouter)
 

@@ -11,6 +11,7 @@ vi.mock("../web/api/upstream", () => mocks)
 vi.mock("../web/hooks/useMeasureGutter", () => ({ useMeasureGutter: () => undefined }))
 vi.mock("../web/hooks/useAdminAuthVisible", () => ({ useAdminAuthVisible: () => false }))
 vi.mock("../web/components/OAuthRelayFix", () => ({ OAuthRelayFix: () => <button type="button">回调修复</button> }))
+vi.mock("../web/components/VersionBadge", () => ({ VersionBadge: () => <button type="button">v0.0.0</button> }))
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>()
   return { ...actual, useRoutes: () => <div data-testid="route-content">页面内容</div> }
