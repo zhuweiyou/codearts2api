@@ -36,8 +36,8 @@ importers:
         specifier: ^1.4.7
         version: 1.4.7
       dsh-providers-hub:
-        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#1ba0f5ed42dba33a3f142786f0f1075f11529ace
-        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/1ba0f5ed42dba33a3f142786f0f1075f11529ace(a2205c64a6724d788d68f2ac96592633)
+        specifier: git+https://github.com/iJetLi/dsh-providers-hub.git#c83d2e3dda0214a02581f486b4527c5d570b6d77
+        version: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/c83d2e3dda0214a02581f486b4527c5d570b6d77(a2205c64a6724d788d68f2ac96592633)
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -1524,8 +1524,8 @@ packages:
   dom-accessibility-api@0.5.16:
     resolution: {integrity: sha512-X7BJ2yElsnOJ30pZF4uIIDfBEVgF4XEBxL9Bxhy6dnrm5hkzqmsWHGTiHqRiITNhMyFLyAiWndIJP7Z1NTteDg==}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/1ba0f5ed42dba33a3f142786f0f1075f11529ace:
-    resolution: {gitHosted: true, integrity: sha512-/IbNRM4BFLTFXQ8ig2NkYymgw5VH9N80VQ2jgkbNDCPU4AqmMDYBkb+0s/lEOWtJZN3Gfxjc3/lDfBOpIetYWA==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/1ba0f5ed42dba33a3f142786f0f1075f11529ace}
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/c83d2e3dda0214a02581f486b4527c5d570b6d77:
+    resolution: {gitHosted: true, integrity: sha512-qMA66FaJwuxVOWK1r3fhE2+HDRwxqafFIPgYkFSCrvNCc7W+nXSF/lbS2OYEnzjkbZ2SVlMRm8Sx2R4OFcOnBQ==, tarball: https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/c83d2e3dda0214a02581f486b4527c5d570b6d77}
     version: 0.4.0-rc.9
     engines: {node: ^22.19.0 || >=24.0.0}
     peerDependencies:
@@ -3321,7 +3321,7 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/1ba0f5ed42dba33a3f142786f0f1075f11529ace(a2205c64a6724d788d68f2ac96592633):
+  dsh-providers-hub@https://codeload.github.com/iJetLi/dsh-providers-hub/tar.gz/c83d2e3dda0214a02581f486b4527c5d570b6d77(a2205c64a6724d788d68f2ac96592633):
     dependencies:
       '@deepseek-ai/cordis': 4.2.0
       '@deepseek-ai/cosmokit': 1.10.0
